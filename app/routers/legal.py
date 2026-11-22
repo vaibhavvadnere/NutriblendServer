@@ -6,7 +6,7 @@ routers/legal.py — Public legal pages (no login).
     GET /api/v1/legal/privacy-policy    JSON — text + Google Play checklist (dashboard / app)
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from app.core.config import settings
@@ -25,8 +25,24 @@ def _legal_base_url(request: Request) -> str:
     return (settings.LEGAL_PUBLIC_BASE_URL or "").rstrip("/") or public_base_url(request)
 
 
+def _require_canonical_host(request: Request) -> None:
+    """2026-11-22 (user decision): the privacy policy is retired from every
+    host except LEGAL_PUBLIC_BASE_URL's — the old api.* address now returns a
+    plain 404 instead of serving a second copy of the same page. Only guards
+    the public HTML page; the JSON endpoint (dashboard/app, called over the
+    internal Docker network as "api:8000", not through Cloudflare at all) and
+    account-deletion are untouched."""
+    canonical = settings.LEGAL_PUBLIC_BASE_URL.strip()
+    if not canonical:
+        return  # no canonical domain configured — behave as before
+    canonical_host = canonical.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
+    if (request.url.hostname or "").lower() != canonical_host:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 @router.get(legal_service.POLICY_PATH, response_class=HTMLResponse, summary="Privacy policy (public HTML)")
 async def privacy_policy_page(request: Request):
+    _require_canonical_host(request)
     # Privacy policy: new domain (LEGAL_PUBLIC_BASE_URL). Account deletion is
     # referenced *inside* this page's text too, but stays on its old address
     # — it hasn't moved, only this page has — so that link must NOT also
