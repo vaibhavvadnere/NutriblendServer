@@ -30,7 +30,7 @@ _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 _SMS_NAMES = {"msg91": "MSG91", "twilio": "Twilio", "fast2sms": "Fast2SMS", "mock": "SMS gateway (to be configured)"}
 
 # field -> (label shown in the checklist, value)
-def _fields(base_url: str) -> dict[str, tuple[str, str]]:
+def _fields(policy_url: str, deletion_url: str) -> dict[str, tuple[str, str]]:
     return {
         "app_name": ("App name", settings.LEGAL_APP_NAME),
         "company_name": ("Company / developer name", settings.LEGAL_COMPANY_NAME),
@@ -43,8 +43,11 @@ def _fields(base_url: str) -> dict[str, tuple[str, str]]:
         "sms_provider": ("SMS provider", _SMS_NAMES.get(current_provider_name(), current_provider_name())),
         "deletion_days": ("Deletion time (days)", str(settings.LEGAL_DELETION_DAYS)),
         "log_retention_days": ("Log retention (days)", str(settings.LEGAL_LOG_RETENTION_DAYS)),
-        "policy_url": ("Policy URL", f"{base_url}{POLICY_PATH}"),
-        "deletion_url": ("Account deletion URL", f"{base_url}{DELETION_PATH}"),
+        # Full URLs, not base+path — the two pages can now live on different
+        # domains (privacy-policy on the marketing domain, account-deletion
+        # still on api.*), so each is passed in already built.
+        "policy_url": ("Policy URL", policy_url),
+        "deletion_url": ("Account deletion URL", deletion_url),
     }
 
 
@@ -53,9 +56,9 @@ def _template(name: str) -> str:
     return (LEGAL_DIR / f"{name}.md").read_text(encoding="utf-8")
 
 
-def render_markdown(name: str, base_url: str) -> tuple[str, list[str]]:
+def render_markdown(name: str, policy_url: str, deletion_url: str) -> tuple[str, list[str]]:
     """Filled Markdown and the labels of fields that are still empty."""
-    fields = _fields(base_url)
+    fields = _fields(policy_url, deletion_url)
     missing: list[str] = []
 
     def fill(match: re.Match) -> str:
@@ -73,17 +76,17 @@ def version(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:10]
 
 
-def checklist(base_url: str) -> list[dict]:
+def checklist(policy_url: str, deletion_url: str) -> list[dict]:
     """Google Play privacy requirements, each with ok / warn and a hint."""
-    _, missing = render_markdown("privacy_policy", base_url)
+    _, missing = render_markdown("privacy_policy", policy_url, deletion_url)
     public = settings.PUBLIC_BASE_URL.strip()
     https_public = public.startswith("https://") and not re.search(r"localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.", public)
     return [
         {"item": "Privacy policy page exists (HTML, not a PDF)", "ok": True,
-         "hint": f"Served at {base_url}{POLICY_PATH}."},
+         "hint": f"Served at {policy_url}."},
         {"item": "Publicly reachable HTTPS address (for Play Console + in-app link)", "ok": https_public,
          "hint": "Deploy the server on a public domain and set PUBLIC_BASE_URL=https://… in .env."
-                 if not https_public else f"Use {public}{POLICY_PATH} in Play Console."},
+                 if not https_public else f"Use {policy_url} in Play Console."},
         {"item": "Developer details, privacy contact and Grievance Officer filled in", "ok": not missing,
          "hint": "Fill in .env: " + ", ".join(missing) if missing else "All details present."},
         {"item": "Names the app and the developer shown on the Play listing", "ok": bool(settings.LEGAL_COMPANY_NAME.strip()),
@@ -91,7 +94,7 @@ def checklist(base_url: str) -> list[dict]:
         {"item": "Describes data collected, use, sharing, security, retention and deletion", "ok": True,
          "hint": "Covered in sections 2–7 of the policy."},
         {"item": "Account deletion request page on the web", "ok": True,
-         "hint": f"Served at {base_url}{DELETION_PATH} — enter this in Play Console's Data safety → Data deletion."},
+         "hint": f"Served at {deletion_url} — enter this in Play Console's Data safety → Data deletion."},
         {"item": "Account deletion inside the app", "ok": False,
          "hint": "Not built yet: needs a server endpoint (DELETE /api/v1/users/me) and a 'Delete account' button in the Android app."},
         {"item": "Real SMS provider configured (named in the policy)", "ok": current_provider_name() != "mock",
@@ -126,8 +129,8 @@ footer {{ color:var(--muted); font-size:.85rem; margin-top:40px; }}
 </main></body></html>"""
 
 
-def html_page(name: str, base_url: str) -> str:
-    text, _ = render_markdown(name, base_url)
+def html_page(name: str, policy_url: str, deletion_url: str) -> str:
+    text, _ = render_markdown(name, policy_url, deletion_url)
     body = md.markdown(text, extensions=["tables"], output_format="html")
     title = text.splitlines()[0].lstrip("# ").strip()
     return _PAGE.format(title=html.escape(title), body=body, version=version(text))

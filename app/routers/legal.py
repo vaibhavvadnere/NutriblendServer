@@ -17,31 +17,52 @@ from app.services import legal_service
 router = APIRouter(tags=["legal"])
 
 
+def _legal_base_url(request: Request) -> str:
+    """Base URL for the two human-facing legal pages. LEGAL_PUBLIC_BASE_URL
+    (e.g. https://nutriblend.co.in) takes priority over PUBLIC_BASE_URL/the
+    request's own host, so these pages can live on the marketing domain while
+    every other link (media, API) keeps using the api.* one unchanged."""
+    return (settings.LEGAL_PUBLIC_BASE_URL or "").rstrip("/") or public_base_url(request)
+
+
 @router.get(legal_service.POLICY_PATH, response_class=HTMLResponse, summary="Privacy policy (public HTML)")
 async def privacy_policy_page(request: Request):
-    return HTMLResponse(legal_service.html_page("privacy_policy", public_base_url(request)),
+    # Privacy policy: new domain (LEGAL_PUBLIC_BASE_URL). Account deletion is
+    # referenced *inside* this page's text too, but stays on its old address
+    # — it hasn't moved, only this page has — so that link must NOT also
+    # switch to the new domain or it would point at a path that isn't routed.
+    policy_url = f"{_legal_base_url(request)}{legal_service.POLICY_PATH}"
+    deletion_url = f"{public_base_url(request)}{legal_service.DELETION_PATH}"
+    return HTMLResponse(legal_service.html_page("privacy_policy", policy_url, deletion_url),
                         headers={"Cache-Control": "public, max-age=300"})
 
 
 @router.get(legal_service.DELETION_PATH, response_class=HTMLResponse, summary="Account deletion (public HTML)")
 async def account_deletion_page(request: Request):
-    return HTMLResponse(legal_service.html_page("account_deletion", public_base_url(request)),
+    # Unchanged on purpose: stays on PUBLIC_BASE_URL / the request's own host,
+    # same as before LEGAL_PUBLIC_BASE_URL existed. Not moving this one yet.
+    policy_url = f"{public_base_url(request)}{legal_service.POLICY_PATH}"
+    deletion_url = f"{public_base_url(request)}{legal_service.DELETION_PATH}"
+    return HTMLResponse(legal_service.html_page("account_deletion", policy_url, deletion_url),
                         headers={"Cache-Control": "public, max-age=300"})
 
 
 @router.get(f"{settings.API_PREFIX}/legal/privacy-policy", summary="Privacy policy text + Play Store checklist")
 async def privacy_policy_json(request: Request):
-    base = public_base_url(request)
-    text, missing = legal_service.render_markdown("privacy_policy", base)
+    # Reported to the dashboard checklist: each URL as it's actually served
+    # today — policy on the new domain, deletion still on the old one.
+    policy_url = f"{_legal_base_url(request)}{legal_service.POLICY_PATH}"
+    deletion_url = f"{public_base_url(request)}{legal_service.DELETION_PATH}"
+    text, missing = legal_service.render_markdown("privacy_policy", policy_url, deletion_url)
     return ok(
         {
             "markdown": text,
             "version": legal_service.version(text),
             "effective_date": settings.PRIVACY_POLICY_EFFECTIVE_DATE or None,
-            "policy_url": f"{base}{legal_service.POLICY_PATH}",
-            "deletion_url": f"{base}{legal_service.DELETION_PATH}",
+            "policy_url": policy_url,
+            "deletion_url": deletion_url,
             "missing_fields": missing,
-            "play_store_checklist": legal_service.checklist(base),
+            "play_store_checklist": legal_service.checklist(policy_url, deletion_url),
         },
         "Privacy policy",
     )

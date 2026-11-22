@@ -155,6 +155,14 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = ""
 
     # ── Legal (privacy policy / account deletion pages) ──────────────────────
+    # These two pages are meant to be read by people (Play Store reviewers,
+    # app users), unlike PUBLIC_BASE_URL above which is for machine-to-machine
+    # media/API links — so they get their own base URL rather than sharing
+    # PUBLIC_BASE_URL's api.* subdomain. Set to the public marketing domain,
+    # e.g. https://nutriblend.co.in (once the Cloudflare Tunnel also routes
+    # that hostname to this same container). Empty = falls back to
+    # PUBLIC_BASE_URL/request host, same as before this setting existed.
+    LEGAL_PUBLIC_BASE_URL: str = ""
     # Shown in the public privacy policy (/privacy-policy) and the account
     # deletion page (/account-deletion). Empty values are flagged in the
     # dashboard's Privacy policy checklist and must be filled before publishing.
