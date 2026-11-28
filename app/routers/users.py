@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
+from app.core.exceptions import AccountNotFound
 from app.schemas.admin import AdminUserList
 from app.schemas.common import ERROR_RESPONSES, ApiResponse, ok
 from app.schemas.user import UserCreate, UserOut, UserUpdate
@@ -104,12 +105,15 @@ async def my_stats(current_user: dict = Depends(get_current_user)):
     status_code=status.HTTP_201_CREATED,
     deprecated=True,
     summary="Create a user directly (admin/seeding only)",
+    dependencies=[Depends(require_admin)],
 )
 async def create_user(payload: UserCreate):
     """
     **Deprecated — use `POST /auth/signup` instead.**
 
-    Kept for seeding and admin tooling. Creates a *pending* account only: it
+    Kept for seeding and admin tooling, so it needs an **admin** token (it was
+    open before, which let anyone create pending accounts with no OTP and no
+    rate limit). Creates a *pending* account only: it
     cannot mint a usable login, so it can't be used to reserve someone else's
     mobile number. The account still has to pass OTP verification to become active.
     """
@@ -122,8 +126,12 @@ async def create_user(payload: UserCreate):
 @router.get("/{user_id}", response_model=ApiResponse[UserOut])
 async def get_user(user_id: str, current_user: dict = Depends(get_current_user)):
     """
-    Fetch a user by id. Requires authentication — an open endpoint here would
-    let anyone walk the user table by guessing ObjectIds.
+    Your own profile by id (same as `GET /users/me`).
+
+    Any other id answers `404` exactly like an unknown one: an app user must
+    never read another user's mobile number, email or role, and must not be able
+    to tell which ids exist. Admins look users up via `GET /admin/users/{id}`.
     """
-    user = await user_service.get_by_id(user_id)
-    return ok(user_service.to_user_out(user), "User fetched successfully")
+    if user_id != str(current_user["_id"]):
+        raise AccountNotFound("User not found")
+    return ok(user_service.to_user_out(current_user), "User fetched successfully")

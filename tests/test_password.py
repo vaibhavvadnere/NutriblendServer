@@ -181,14 +181,59 @@ def test_has_password_flag_tells_the_app_which_accounts_have_one(pw):
 
 # ── Retrying a signup ────────────────────────────────────────────────────────
 
-def test_retrying_signup_without_a_password_keeps_the_earlier_one(pw):
-    """Same rule as email: omitting an optional field must not erase it."""
-    pw.signup(password="hunter2hunter2")
-    first = pw.row("9000000111")["password_hash"]
+def test_retrying_signup_without_a_password_removes_the_earlier_one(pw):
+    """A retry replaces everything typed before: nothing from an unverified attempt survives."""
+    pw.signup(password="hunter2hunter2", email="first@example.com", state="Goa")
     pw.signup(name="Renamed")
     row = pw.row("9000000111")
-    assert row["name"] == "Renamed", "the name is updated"
-    assert row["password_hash"] == first, "but the password survives"
+    assert row["name"] == "Renamed"
+    assert "password_hash" not in row
+    assert row.get("email") is None and row.get("state") is None
+
+
+def test_a_planted_password_cannot_take_over_the_real_owners_account(pw):
+    """Attacker starts a signup for the owner's number with their own password; the owner then
+    signs up (no password) and verifies. The attacker's password must not open the account."""
+    pw.signup(mobile="9000000444", email="attacker@example.com", password="attackerpass1")
+    r = pw.signup(mobile="9000000444", name="Real Owner", email="owner@example.com")
+    assert r.status_code == 201, r.text
+    otp = r.json()["data"]["dev_otp"]
+    assert pw.verify("9000000444", otp).status_code == 200
+    row = pw.row("9000000444")
+    assert row["status"] == "active" and row["email"] == "owner@example.com"
+    assert "password_hash" not in row
+    assert pw.login("owner@example.com", "attackerpass1").status_code == 401
+    assert pw.login("attacker@example.com", "attackerpass1").status_code == 401
+
+
+# ── Other users' data is never exposed ───────────────────────────────────────
+
+def test_get_user_by_id_only_returns_yourself(pw):
+    pw.active_user(mobile="9000000555", email="me@example.com")
+    pw.active_user(mobile="9000000666", email="other@example.com")
+    me = pw.login("me@example.com", "hunter2hunter2").json()["data"]["access_token"]
+    headers = lambda t: {"Authorization": f"Bearer {t}"}
+    my_id = pw.row("9000000555")["_id"]
+    other_id = pw.row("9000000666")["_id"]
+    r = pw.client.get(f"/api/v1/users/{my_id}", headers=headers(me))
+    assert r.status_code == 200 and r.json()["data"]["mobile_number"].endswith("555")
+    r = pw.client.get(f"/api/v1/users/{other_id}", headers=headers(me))
+    assert r.status_code == 404, r.text
+    assert "9000000666" not in r.text and "other@example.com" not in r.text
+    unknown = pw.client.get("/api/v1/users/" + "0" * 24, headers=headers(me))
+    assert unknown.status_code == r.status_code and unknown.json()["error"]["code"] == r.json()["error"]["code"]
+    assert pw.client.get(f"/api/v1/users/{other_id}").status_code == 401
+
+
+def test_create_user_endpoint_needs_an_admin(pw):
+    body = {"mobile_number": "9000000777", "name": "Spam"}
+    r = pw.client.post("/api/v1/users", json=body)
+    assert r.status_code == 401, r.text
+    pw.active_user(mobile="9000000888", email="u@example.com")
+    app_user = pw.login("u@example.com", "hunter2hunter2").json()["data"]["access_token"]
+    r = pw.client.post("/api/v1/users", json=body, headers={"Authorization": f"Bearer {app_user}"})
+    assert r.status_code == 403, r.text
+    assert pw.row("9000000777") is None
 
 
 def test_retrying_signup_with_a_new_password_replaces_it(pw):

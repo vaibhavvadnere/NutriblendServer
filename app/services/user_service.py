@@ -158,8 +158,14 @@ async def create_or_refresh_pending(
 
     `password` is optional. Given, it is stored as a bcrypt hash in
     `password_hash`; omitted, the field is simply absent and the account has no
-    password. Retrying a pending signup without one does NOT clear a password
-    set on an earlier attempt — same rule as the email.
+    password.
+
+    Retrying a pending signup REPLACES email, password and state with exactly
+    what this request sends — omitted means removed. Nothing typed by an earlier,
+    unverified attempt survives. Otherwise anyone could start a signup for
+    someone else's number with their own email/password, wait for the real owner
+    to sign up (without a password) and verify, and then log in to the owner's
+    account with the password they planted.
     """
     now = datetime.now(timezone.utc)
     existing = await user_repo.find_by_mobile(mobile_number)
@@ -176,18 +182,19 @@ async def create_or_refresh_pending(
         await _assert_email_free(email, except_mobile=mobile_number)
         changes = {
             "name": name,
+            "email": email,
+            "state": state,
             "status": STATUS_PENDING,
             "is_verified": False,
             "updated_at": now,
             "pending_expires_at": now + timedelta(hours=settings.PENDING_USER_TTL_HOURS),
         }
-        if email is not None:
-            changes["email"] = email
-        if password is not None:
+        unset: list[str] = []
+        if password:
             changes["password_hash"] = hash_password(password)
-        if state is not None:
-            changes["state"] = state
-        return await user_repo.update_by_id(existing["_id"], changes)
+        else:
+            unset.append("password_hash")   # never keep a password from an earlier, unverified attempt
+        return await user_repo.update_by_mobile(mobile_number, changes, unset)
 
     await _assert_email_free(email)
     doc = {
