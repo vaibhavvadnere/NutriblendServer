@@ -239,7 +239,8 @@ class Plan(_Model):
     description: Optional[str] = None
     amount: int  # paise
     currency: str = "INR"
-    duration_days: int
+    duration_days: Optional[int] = None
+    is_lifetime: bool = False
     active: bool = True
     sort_order: int = 0
     created_at: Optional[datetime] = None
@@ -252,7 +253,8 @@ class PaymentOrder(_Model):
     mobile_number: Optional[str] = None
     plan_id: str
     plan_name: str
-    duration_days: int
+    duration_days: Optional[int] = None
+    is_lifetime: bool = False
     amount: int
     currency: str = "INR"
     razorpay_order_id: str
@@ -280,12 +282,14 @@ class Subscription(_Model):
     started_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     days_left: int = 0
+    is_lifetime: bool = False
 
 
 class SubscriptionHistoryItem(_Model):
     at: datetime
     action: str
     days: Optional[int] = None
+    is_lifetime: Optional[bool] = None
     source: Optional[str] = None
     order_id: Optional[str] = None
     reason: Optional[str] = None

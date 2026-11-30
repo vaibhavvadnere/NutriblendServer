@@ -21,7 +21,8 @@ def to_plan_out(doc: dict) -> PlanOut:
         description=doc.get("description"),
         amount=doc["amount"],
         currency=doc.get("currency") or settings.PAYMENTS_CURRENCY,
-        duration_days=doc["duration_days"],
+        duration_days=doc.get("duration_days"),
+        is_lifetime=bool(doc.get("is_lifetime")),
     )
 
 
@@ -59,6 +60,7 @@ async def create(payload: PlanCreate) -> PlanAdminOut:
         "amount": payload.amount,
         "currency": settings.PAYMENTS_CURRENCY,
         "duration_days": payload.duration_days,
+        "is_lifetime": payload.is_lifetime,
         "sort_order": payload.sort_order,
         "active": payload.active,
         "created_at": now,
@@ -76,6 +78,10 @@ async def update(plan_id: str, payload: PlanUpdate) -> PlanAdminOut:
         fields["name"] = fields["name"].strip()
     if "description" in fields:
         fields["description"] = (fields["description"] or "").strip() or None
-    fields = {k: v for k, v in fields.items() if v is not None or k == "description"}
+    # duration_days may be legitimately set to None (switching a plan to lifetime),
+    # so it — and is_lifetime — are kept even when falsy; every other field drops
+    # an explicit None (not-provided) same as before.
+    keep_even_if_none = {"description", "duration_days", "is_lifetime"}
+    fields = {k: v for k, v in fields.items() if v is not None or k in keep_even_if_none}
     fields["updated_at"] = datetime.now(timezone.utc)
     return to_plan_admin_out(await plan_repo.update(doc["_id"], fields))

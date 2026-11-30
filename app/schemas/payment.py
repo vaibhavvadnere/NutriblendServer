@@ -7,7 +7,7 @@ Amounts are always integers in paise (₹999 = 99900), exactly as Razorpay uses 
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 OrderStatus = Literal["created", "paid", "failed", "refunded"]
 
@@ -20,7 +20,8 @@ class PlanOut(BaseModel):
     description: Optional[str] = None
     amount: int = Field(description="Price in paise (₹999 = 99900).")
     currency: str
-    duration_days: int
+    duration_days: Optional[int] = Field(default=None, description="None for a lifetime plan.")
+    is_lifetime: bool = False
 
 
 class CreateOrderRequest(BaseModel):
@@ -52,6 +53,7 @@ class SubscriptionOut(BaseModel):
     started_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     days_left: int = 0
+    is_lifetime: bool = False
 
 
 # ── Admin ────────────────────────────────────────────────────────────────────
@@ -68,9 +70,20 @@ class PlanCreate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=500)
     # Razorpay's minimum is ₹1 (100 paise). Upper bound guards against typos.
     amount: int = Field(ge=100, le=10_000_000)
-    duration_days: int = Field(ge=1, le=3660)
+    # Exactly one of these: a lifetime plan never expires, so it has no duration.
+    duration_days: Optional[int] = Field(default=None, ge=1, le=3660)
+    is_lifetime: bool = False
     sort_order: int = 0
     active: bool = True
+
+    @model_validator(mode="after")
+    def _duration_matches_lifetime(self) -> "PlanCreate":
+        if self.is_lifetime:
+            if self.duration_days is not None:
+                raise ValueError("duration_days must be omitted for a lifetime plan")
+        elif self.duration_days is None:
+            raise ValueError("duration_days is required unless is_lifetime is true")
+        return self
 
 
 class PlanUpdate(BaseModel):
@@ -79,8 +92,18 @@ class PlanUpdate(BaseModel):
     # Changing the price only affects new orders; existing ones keep theirs.
     amount: Optional[int] = Field(default=None, ge=100, le=10_000_000)
     duration_days: Optional[int] = Field(default=None, ge=1, le=3660)
+    is_lifetime: Optional[bool] = None
     sort_order: Optional[int] = None
     active: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def _duration_matches_lifetime(self) -> "PlanUpdate":
+        # Switching to lifetime clears any duration; switching away requires one.
+        if self.is_lifetime is True:
+            self.duration_days = None
+        elif self.is_lifetime is False and self.duration_days is None:
+            raise ValueError("duration_days is required when turning off is_lifetime")
+        return self
 
 
 class PaymentOrderOut(BaseModel):
@@ -89,7 +112,8 @@ class PaymentOrderOut(BaseModel):
     mobile_number: Optional[str] = None
     plan_id: str
     plan_name: str
-    duration_days: int
+    duration_days: Optional[int] = None
+    is_lifetime: bool = False
     amount: int
     currency: str
     razorpay_order_id: str
@@ -112,14 +136,25 @@ class PaymentOrderPage(BaseModel):
 
 class GrantSubscriptionRequest(BaseModel):
     """Admin: give access without a payment (dealer bundles, support goodwill)."""
-    days: int = Field(ge=1, le=3660)
+    days: Optional[int] = Field(default=None, ge=1, le=3660)
+    is_lifetime: bool = False
     note: Optional[str] = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _days_matches_lifetime(self) -> "GrantSubscriptionRequest":
+        if self.is_lifetime:
+            if self.days is not None:
+                raise ValueError("days must be omitted when is_lifetime is true")
+        elif self.days is None:
+            raise ValueError("days is required unless is_lifetime is true")
+        return self
 
 
 class SubscriptionHistoryItem(BaseModel):
     at: datetime
     action: str                      # "extend" | "refund" | "end"
     days: Optional[int] = None
+    is_lifetime: Optional[bool] = None
     source: Optional[str] = None     # "payment" | "admin"
     order_id: Optional[str] = None
     reason: Optional[str] = None

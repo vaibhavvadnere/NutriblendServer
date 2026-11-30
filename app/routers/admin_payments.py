@@ -43,7 +43,8 @@ async def list_plans():
 
 @router.post("/plans", response_model=ApiResponse[PlanAdminOut], status_code=status.HTTP_201_CREATED)
 async def create_plan(payload: PlanCreate):
-    """New plan. `amount` in paise (₹199 = 19900), `duration_days` 1–3660."""
+    """New plan. `amount` in paise (₹199 = 19900), `duration_days` 1–3660 —
+    or set `is_lifetime` instead and omit `duration_days` for a plan that never expires."""
     return ok(await plan_service.create(payload), "Plan created")
 
 
@@ -91,7 +92,10 @@ async def user_subscription(user_id: str):
 @router.post("/users/{user_id}/subscription/grant", response_model=ApiResponse[UserSubscriptionAdminOut])
 async def grant_subscription(user_id: str, payload: GrantSubscriptionRequest, admin: dict = Depends(require_admin)):
     """Give `days` of access without a payment (dealer bundles, support). Adds to any current access."""
-    return ok(await admin_payment_service.grant(user_id, payload.days, payload.note, admin), "Access granted")
+    return ok(
+        await admin_payment_service.grant(user_id, payload.days, payload.note, admin, payload.is_lifetime),
+        "Access granted",
+    )
 
 
 @router.post("/users/{user_id}/subscription/revoke", response_model=ApiResponse[UserSubscriptionAdminOut])

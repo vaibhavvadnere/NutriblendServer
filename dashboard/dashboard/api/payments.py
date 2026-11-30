@@ -39,8 +39,13 @@ def get_user_subscription(client: ApiClient, user_id: str) -> UserSubscription:
     return UserSubscription.model_validate(client.get(settings.api_path(f"/admin/users/{user_id}/subscription")))
 
 
-def grant(client: ApiClient, user_id: str, days: int, note: Optional[str]) -> UserSubscription:
-    data = client.post(settings.api_path(f"/admin/users/{user_id}/subscription/grant"), json={"days": days, "note": note or None})
+def grant(
+    client: ApiClient, user_id: str, days: Optional[int], note: Optional[str], is_lifetime: bool = False,
+) -> UserSubscription:
+    data = client.post(
+        settings.api_path(f"/admin/users/{user_id}/subscription/grant"),
+        json={"days": days, "note": note or None, "is_lifetime": is_lifetime},
+    )
     return UserSubscription.model_validate(data)
 
 

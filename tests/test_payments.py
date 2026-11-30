@@ -88,6 +88,12 @@ def pay(monkeypatch):
             assert r.status_code == 201, r.text
             return r.json()["data"]
 
+        def lifetime_plan(self, name="Lifetime", amount=499900, active=True):
+            r = self.client.post("/api/v1/admin/plans", headers=self.admin,
+                                 json={"name": name, "amount": amount, "is_lifetime": True, "active": active})
+            assert r.status_code == 201, r.text
+            return r.json()["data"]
+
         def order(self, plan_id, headers=None):
             r = self.client.post("/api/v1/payments/orders", json={"plan_id": plan_id}, headers=headers or self.user)
             assert r.status_code == 201, r.text
@@ -272,6 +278,37 @@ def test_second_purchase_extends_from_the_current_expiry(pay):
     assert second["days_left"] == 60
 
 
+def test_lifetime_plan_purchase_never_expires(pay):
+    plan = pay.lifetime_plan()
+    assert plan["duration_days"] is None and plan["is_lifetime"] is True
+    o = pay.order(plan["id"])
+    data = pay.verify(o["order_id"], *pay.provider.pay(o["order_id"])).json()["data"]
+    assert data["is_active"] is True
+    assert data["is_lifetime"] is True
+    assert data["expires_at"] is None  # the internal year-9999 sentinel is never exposed
+    assert data["days_left"] == 0      # not meaningful once lifetime; app should check is_lifetime first
+    sub = pay.sub()
+    assert sub["is_active"] is True and sub["is_lifetime"] is True
+
+
+def test_buying_again_after_lifetime_stays_lifetime(pay):
+    o1 = pay.order(pay.lifetime_plan()["id"])
+    pay.verify(o1["order_id"], *pay.provider.pay(o1["order_id"]))
+    # A later, ordinary (non-lifetime) purchase should not downgrade an already-lifetime user.
+    o2 = pay.order(pay.plan()["id"])
+    data = pay.verify(o2["order_id"], *pay.provider.pay(o2["order_id"])).json()["data"]
+    assert data["is_active"] is True and data["is_lifetime"] is True
+
+
+def test_admin_plans_validate_duration_vs_lifetime(pay):
+    both = pay.client.post("/api/v1/admin/plans", headers=pay.admin,
+                           json={"name": "x", "amount": 19900, "duration_days": 30, "is_lifetime": True})
+    assert both.status_code == 422
+    neither = pay.client.post("/api/v1/admin/plans", headers=pay.admin,
+                              json={"name": "x", "amount": 19900, "is_lifetime": False})
+    assert neither.status_code == 422
+
+
 def test_simultaneous_confirmations_all_count_once(pay):
     from app.repositories import payment_repo
     from app.services import payment_service, subscription_service
@@ -364,6 +401,17 @@ def test_refund_takes_back_that_purchase(pay):
     assert pay.sub()["is_active"] is False
 
 
+def test_refunding_a_lifetime_purchase_ends_access_immediately(pay):
+    o = pay.order(pay.lifetime_plan()["id"])
+    p, s_ = pay.provider.pay(o["order_id"])
+    pay.verify(o["order_id"], p, s_)
+    assert pay.sub()["is_active"] is True and pay.sub()["is_lifetime"] is True
+    refund = {"event": "refund.processed", "payload": {"refund": {"entity": {"id": "rfnd_life", "payment_id": p, "amount": 499900}}}}
+    assert pay.webhook(refund, "r_life").json()["data"]["result"] == "refunded"
+    sub = pay.sub()
+    assert sub["is_active"] is False and sub["is_lifetime"] is False
+
+
 # ── Admin ────────────────────────────────────────────────────────────────────
 
 def test_admin_endpoints_need_an_admin_session(pay):
@@ -404,6 +452,23 @@ def test_admin_payments_list_and_grant_revoke(pay):
     assert r.json()["data"]["subscription"]["is_active"] is False and r.json()["data"]["ended_reason"] == "admin_revoke"
     assert pay.client.get("/api/v1/admin/users/nope/subscription", headers=pay.admin).status_code == 400
     assert pay.client.get(f"/api/v1/admin/users/{ObjectId()}/subscription", headers=pay.admin).status_code == 404
+
+
+def test_admin_can_grant_lifetime_access(pay):
+    o = pay.order(pay.plan()["id"])
+    pay.verify(o["order_id"], *pay.provider.pay(o["order_id"]))
+    uid = pay.client.get("/api/v1/admin/payments", headers=pay.admin).json()["data"]["items"][0]["user_id"]
+    both = pay.client.post(f"/api/v1/admin/users/{uid}/subscription/grant", headers=pay.admin,
+                           json={"days": 10, "is_lifetime": True})
+    assert both.status_code == 422  # days and is_lifetime are mutually exclusive
+    r = pay.client.post(f"/api/v1/admin/users/{uid}/subscription/grant", headers=pay.admin,
+                        json={"is_lifetime": True, "note": "lifetime dealer bundle"})
+    data = r.json()["data"]
+    assert data["subscription"]["is_active"] is True and data["subscription"]["is_lifetime"] is True
+    assert data["history"][0]["is_lifetime"] is True and data["history"][0]["days"] is None
+    r = pay.client.post(f"/api/v1/admin/users/{uid}/subscription/revoke", headers=pay.admin, json={})
+    assert r.json()["data"]["subscription"]["is_active"] is False
+    assert r.json()["data"]["subscription"]["is_lifetime"] is False
 
 
 # ── Account deletion and the video lock ──────────────────────────────────────

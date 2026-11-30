@@ -35,7 +35,8 @@ def to_order_out(doc: dict) -> PaymentOrderOut:
         mobile_number=doc.get("mobile_number"),
         plan_id=doc["plan_id"],
         plan_name=doc["plan_name"],
-        duration_days=doc["duration_days"],
+        duration_days=doc.get("duration_days"),
+        is_lifetime=bool(doc.get("is_lifetime")),
         amount=doc["amount"],
         currency=doc["currency"],
         razorpay_order_id=doc["razorpay_order_id"],
@@ -81,14 +82,20 @@ async def user_subscription(user_id: str) -> UserSubscriptionAdminOut:
     )
 
 
-async def grant(user_id: str, days: int, note: Optional[str], admin: dict) -> UserSubscriptionAdminOut:
+async def grant(
+    user_id: str, days: Optional[int], note: Optional[str], admin: dict, is_lifetime: bool = False,
+) -> UserSubscriptionAdminOut:
     user = await user_service.get_by_id(user_id)
     by = mask(admin.get("mobile_number") or "")
     await subscription_service.extend(
-        user_id=user["_id"], days=days, plan_id=None, plan_name="Granted by admin",
-        source=subscription_service.SOURCE_ADMIN, by=by, note=note,
+        user_id=user["_id"], days=days, plan_id=None,
+        plan_name="Granted by admin (lifetime)" if is_lifetime else "Granted by admin",
+        source=subscription_service.SOURCE_ADMIN, by=by, note=note, is_lifetime=is_lifetime,
     )
-    logger.warning("Admin %s granted %d days to user %s (%s)", by, days, user_id, note or "no note")
+    logger.warning(
+        "Admin %s granted %s to user %s (%s)",
+        by, "lifetime access" if is_lifetime else f"{days} days", user_id, note or "no note",
+    )
     return await user_subscription(user_id)
 
 

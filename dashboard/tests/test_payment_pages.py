@@ -70,7 +70,8 @@ def test_add_and_edit_plan():
     at.number_input(key="plans.new.price").set_value(199.0)
     at.number_input(key="plans.new.days").set_value(30)
     next(b for b in at.button if b.label == "Add plan").click().run()
-    assert ("POST", "/api/v1/admin/plans", {"name": "Monthly", "amount": 19900, "duration_days": 30, "sort_order": 0,
+    assert ("POST", "/api/v1/admin/plans", {"name": "Monthly", "amount": 19900, "duration_days": 30,
+                                             "is_lifetime": False, "sort_order": 0,
                                              "description": None, "active": True}) in CALLS
     assert any("added" in s.value for s in at.success)
     assert at.dataframe[0].value.iloc[0]["Price"] == "₹199"

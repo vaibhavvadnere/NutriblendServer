@@ -106,21 +106,26 @@ def _subscription_section(user: UserDetail) -> None:
         else:
             c1.badge("No access", color="gray", icon=":material/lock:")
         _field(c2, "Plan", sub.plan_name or "")
-        _field(c3, "Valid till", fmt_datetime(sub.expires_at) if sub.expires_at else "")
-        if sub.is_active:
+        _field(c3, "Valid till", "Never (lifetime)" if sub.is_lifetime else (fmt_datetime(sub.expires_at) if sub.expires_at else ""))
+        if sub.is_active and not sub.is_lifetime:
             st.caption(f"{sub.days_left} day{'s' if sub.days_left != 1 else ''} left · since {fmt_datetime(sub.started_at, with_time=False)}")
+        elif sub.is_active:
+            st.caption(f"Lifetime access · since {fmt_datetime(sub.started_at, with_time=False)}")
         elif data.ended_reason:
             st.caption(f"Ended early: {data.ended_reason.replace('_', ' ')}")
 
     with st.form("user_detail.grant", clear_on_submit=True, border=True):
         st.markdown("**Give access without a payment** (dealer bundle, support)")
+        lifetime_grant = st.toggle("Lifetime (never expires)", key="user_detail.grant.lifetime")
         g1, g2 = st.columns([1, 3])
-        days = g1.number_input("Days", min_value=1, max_value=3660, value=30, step=1)
+        days = g1.number_input("Days", min_value=1, max_value=3660, value=30, step=1, disabled=lifetime_grant)
         note = g2.text_input("Note (shown in history)", max_chars=200, placeholder="e.g. Bought 10 bags at Pune dealer")
         st.caption("Adds to any access the user already has.")
         if st.form_submit_button("Give access", icon=":material/add_circle:"):
-            _sub_action(lambda c: payments_api.grant(c, user.id, int(days), note.strip() or None),
-                        f"Added {int(days)} days of access.")
+            _sub_action(
+                lambda c: payments_api.grant(c, user.id, None if lifetime_grant else int(days), note.strip() or None, lifetime_grant),
+                "Granted lifetime access." if lifetime_grant else f"Added {int(days)} days of access.",
+            )
     if sub.is_active and st.button("End access now", icon=":material/remove_circle:"):
         _confirm_revoke(user)
 
@@ -136,7 +141,7 @@ def _subscription_section(user: UserDetail) -> None:
         with st.expander(f"History ({len(data.history)})"):
             st.dataframe(
                 [{"When": fmt_datetime(h.at), "Change": _HISTORY_ACTION.get(h.action, h.action),
-                  "Days": f"{h.days:+d}" if h.days is not None else "—",
+                  "Days": "Lifetime" if h.is_lifetime else (f"{h.days:+d}" if h.days is not None else "—"),
                   "By": h.by or ("Razorpay" if h.source == "payment" else "—"),
                   "Details": h.note or h.reason or h.order_id or ""}
                  for h in data.history],

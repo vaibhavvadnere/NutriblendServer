@@ -79,7 +79,8 @@ async def create_order(user: dict, plan_id: str, ip: str) -> OrderOut:
         "mobile_number": user.get("mobile_number"),
         "plan_id": str(plan["_id"]),
         "plan_name": plan["name"],
-        "duration_days": plan["duration_days"],
+        "duration_days": plan.get("duration_days"),
+        "is_lifetime": bool(plan.get("is_lifetime")),
         "amount": plan["amount"],
         "currency": currency,
         "receipt": receipt,
@@ -117,11 +118,12 @@ async def complete_paid_order(order: dict, payment_id: str, via: str) -> bool:
         return False
     await subscription_service.extend(
         user_id=order["user_id"],
-        days=order["duration_days"],
+        days=order.get("duration_days"),
         plan_id=order["plan_id"],
         plan_name=order["plan_name"],
         source=subscription_service.SOURCE_PAYMENT,
         order_id=order["razorpay_order_id"],
+        is_lifetime=bool(order.get("is_lifetime")),
     )
     logger.info("Payment confirmed via %s: order=%s payment=%s", via, order["razorpay_order_id"], payment_id)
     return True

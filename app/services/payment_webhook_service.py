@@ -121,5 +121,8 @@ async def _on_refund(refund: dict, payment: dict) -> str:
     if refund.get("amount") is not None and refund.get("amount") != order["amount"]:
         # Partial refunds still end this purchase's access — flagged for a human.
         logger.warning("Partial refund %s of %s on order %s: treated as full", refund.get("amount"), order["amount"], order["razorpay_order_id"])
-    await subscription_service.take_back_days(order["user_id"], order["duration_days"], order["razorpay_order_id"])
+    await subscription_service.take_back_days(
+        order["user_id"], order.get("duration_days"), order["razorpay_order_id"],
+        is_lifetime=bool(order.get("is_lifetime")),
+    )
     return "refunded"
