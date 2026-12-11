@@ -219,6 +219,8 @@ def _details_form(video: Video, categories: list[str]) -> None:
         category = category_picker(categories, key=f"edit.{video.id}.category", current=video.category)
     order = col_order.number_input("Display order", min_value=0, max_value=100_000, value=video.sort_order,
                                    key=f"edit.{video.id}.order", help="Lower numbers appear first in the app.")
+    is_free = st.checkbox("Free (no subscription needed)", value=video.is_free, key=f"edit.{video.id}.is_free",
+                          help="Anyone can watch it without an active subscription. Off by default (paid).")
     with st.container():           # a fixed slot, so warnings appearing don't move the elements below
         hints = details_hints(session.get_client(), title=title, category=category, key=f"edit.{video.id}.hint",
                               video=video, category_key=f"edit.{video.id}.category")
@@ -230,7 +232,7 @@ def _details_form(video: Video, categories: list[str]) -> None:
             lambda: videos_api.update_video(
                 session.get_client(), video.id, title=title.strip(),
                 description=description.strip() or None, category=category, sort_order=int(order),
-                allow_duplicate_title=hints.allow_duplicate_title,
+                is_free=is_free, allow_duplicate_title=hints.allow_duplicate_title,
             ),
             "Details saved.",
         )

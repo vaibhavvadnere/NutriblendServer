@@ -118,6 +118,7 @@ def _common(doc: dict) -> dict[str, Any]:
         "description": doc.get("description"),
         "category": doc.get("category"),
         "sort_order": doc.get("sort_order", 0),
+        "is_free": bool(doc.get("is_free")),
         "duration_seconds": f.get("duration_seconds"),
         "file_size": f["size"],
         "content_type": f["content_type"],
@@ -370,6 +371,7 @@ async def start_upload(
     video_codec: Optional[str] = None,
     replaces: Optional[ObjectId] = None,
     allow_duplicate_title: bool = True,       # the API passes False unless the admin confirmed
+    is_free: bool = False,
 ) -> AdminVideoOut:
     _validate_video_file(file_name, file_size, content_type)
     await cleanup_expired_uploads()
@@ -420,6 +422,7 @@ async def start_upload(
         "description": description,
         "category": category,
         "sort_order": sort_order,
+        "is_free": is_free,
         "status": STATUS_UPLOADING,
         "file": {
             "key": key,

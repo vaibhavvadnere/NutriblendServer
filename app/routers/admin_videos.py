@@ -89,6 +89,7 @@ async def create_video(payload: VideoCreateRequest, request: Request, admin: dic
         description=payload.description,
         category=payload.category,
         sort_order=payload.sort_order,
+        is_free=payload.is_free,
         file_name=payload.file_name,
         file_size=payload.file_size,
         content_type=payload.content_type,

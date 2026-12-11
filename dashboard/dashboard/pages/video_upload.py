@@ -153,6 +153,8 @@ def render() -> None:
     if not thumbnail and frame_thumbnail(st.session_state.get(_k("frame")), chosen):
         st.caption(":material/image: No thumbnail chosen — the picture taken from the video (shown in the file box) "
                    "will be the cover.")
+    is_free = st.checkbox("Free (no subscription needed)", key=_k("is_free"),
+                          help="Anyone can watch it without an active subscription. Off by default (paid).")
     publish = st.checkbox("Publish right after upload", key=_k("publish"),
                           help="Otherwise it stays a draft until you publish it from the video's page.")
 
@@ -216,7 +218,7 @@ def render() -> None:
                 video = videos_api.start_upload(
                     client,
                     title=title.strip(), description=description.strip() or None,
-                    category=category, sort_order=int(order),
+                    category=category, sort_order=int(order), is_free=is_free,
                     file_name=chosen["name"], file_size=chosen["size"], content_type="video/mp4",
                     sha256=chosen["sha256"], allow_duplicate=action == "anyway",
                     allow_duplicate_title=hints.allow_duplicate_title,

@@ -40,6 +40,8 @@ def _status_text(v, broken_ids: set[str] = frozenset()) -> str:
         text = v.status.title()
     if v.replacement:
         text += " · new file optimizing" if v.replacement.optimization else " · new file uploading"
+    if v.is_free:
+        text += " · Free"
     return text
 
 

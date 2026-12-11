@@ -50,6 +50,7 @@ class VideoCreateRequest(_Strict):
     description: Optional[str] = None
     category: Optional[str] = None
     sort_order: int = Field(default=0, ge=0, le=100_000, description="Lower numbers are shown first in the app.")
+    is_free: bool = Field(default=False, description="Watchable without a subscription. Off (paid) by default.")
     file_name: str = Field(min_length=1, max_length=255, description="Original file name, e.g. lesson-1.mp4")
     file_size: int = Field(gt=0, description="Exact size of the file in bytes.")
     content_type: str = Field(description='Must be "video/mp4".')
@@ -97,6 +98,7 @@ class VideoUpdateRequest(_Strict):
     description: Optional[str] = None
     category: Optional[str] = None
     sort_order: Optional[int] = Field(default=None, ge=0, le=100_000)
+    is_free: Optional[bool] = None
     allow_duplicate_title: bool = Field(default=False, description="Rename even if another video has this title.")
 
     @field_validator("title")
@@ -232,6 +234,8 @@ class VideoOut(BaseModel):
     description: Optional[str] = None
     category: Optional[str] = None
     sort_order: int = 0
+    #: Watchable without a subscription. False (paid) unless set.
+    is_free: bool = False
     duration_seconds: Optional[float] = None
     file_size: int
     content_type: str

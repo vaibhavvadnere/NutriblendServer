@@ -161,6 +161,8 @@ class Video(_Model):
     description: Optional[str] = None
     category: Optional[str] = None
     sort_order: int = 0
+    #: Watchable without a subscription. False (paid) unless set.
+    is_free: bool = False
     duration_seconds: Optional[float] = None
     file_size: int
     content_type: str = "video/mp4"

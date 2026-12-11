@@ -8,3 +8,5 @@ media/
 # Videos waiting for optimization / half-uploaded files (never commit)
 staging/
 _to_delete/
+docker-compose.override.yml
+GO_LIVE_CHECKLIST.md
