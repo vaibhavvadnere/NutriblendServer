@@ -113,6 +113,45 @@ def otp_send_rules(mobile_number: str, ip: str) -> tuple[Rule, ...]:
     )
 
 
+def password_reset_request_rules(email: str, ip: str) -> tuple[Rule, ...]:
+    """Limits for POST /auth/forgot-password.
+
+    Keyed on **email**, not mobile number, so an existing and a non-existent
+    address hit the limiter identically — the response, status and cooldown are
+    the same either way, which is what keeps this endpoint from being used to
+    enumerate accounts. (otp_send_rules keys on mobile, which a non-existent
+    email has none of, so it is deliberately not reused here.)
+
+    The cooldown is never handed back: refunding it only when the account
+    exists would itself reveal existence. A legitimate user who really did
+    request a code simply waits out the normal resend window.
+    """
+    e = email.lower()
+    return (
+        Rule(
+            scope="reset_cooldown",
+            identifier=e,
+            limit=1,
+            window_seconds=settings.OTP_COOLDOWN_SECONDS,
+            message="Please wait before requesting another reset code.",
+        ),
+        Rule(
+            scope="reset_email_hour",
+            identifier=e,
+            limit=settings.OTP_MAX_PER_MOBILE_PER_HOUR,
+            window_seconds=3600,
+            message="Too many reset requests for this account. Please try again later.",
+        ),
+        Rule(
+            scope="reset_ip_hour",
+            identifier=ip,
+            limit=settings.OTP_MAX_PER_IP_PER_HOUR,
+            window_seconds=3600,
+            message="Too many reset requests from this device. Please try again later.",
+        ),
+    )
+
+
 def otp_verify_rules(ip: str) -> tuple[Rule, ...]:
     """Limits for verify-otp — stops brute-forcing codes across many accounts.
 
@@ -156,7 +195,10 @@ async def reset_for(scope: str, identifier: str) -> None:
     await rate_limit_repo.delete_for(scope, identifier)
 
 
-OTP_SCOPES = ("otp_cooldown", "otp_mobile_hour", "otp_ip_hour", "verify_ip_hour")
+OTP_SCOPES = (
+    "otp_cooldown", "otp_mobile_hour", "otp_ip_hour", "verify_ip_hour",
+    "reset_cooldown", "reset_email_hour", "reset_ip_hour",
+)
 
 
 async def reset_otp_limits_on_startup() -> None:

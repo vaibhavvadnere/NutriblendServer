@@ -48,6 +48,7 @@ from app.core.exceptions import (
 )
 from app.core.security import (
     PURPOSE_DELETE,
+    PURPOSE_RESET,
     hash_password,
     verify_password,
     SCOPE_ADMIN,
@@ -65,6 +66,7 @@ from app.repositories import otp_repo
 from app.schemas.auth import (
     AccessTokenResponse,
     DeleteAccountResponse,
+    ForgotPasswordResponse,
     OTPSentResponse,
     TokenResponse,
 )
@@ -500,6 +502,110 @@ async def _confirm_account_deletion(mobile_number: str, otp: str, ip: str) -> De
         mobile_number=mask(mobile_number),
         deleted_at=deleted.get("deleted_at"),
     )
+
+
+# ── Forgot / reset password ──────────────────────────────────────────────────
+
+async def start_password_reset(email: str, ip: str) -> ForgotPasswordResponse:
+    """
+    Phase one: send a reset code to the account that owns this email.
+
+    The response is **identical** whether or not an account exists, is active,
+    or has a password — so this endpoint cannot be used to learn which
+    addresses are registered. Limits are keyed on the email (see
+    rate_limiter.password_reset_request_rules), so a real and a fake address
+    behave the same, cooldown included.
+    """
+    await rate_limiter.enforce(*rate_limiter.password_reset_request_rules(email, ip))
+
+    generic = ForgotPasswordResponse(
+        sent=True,
+        expires_in_minutes=settings.OTP_EXPIRE_MINUTES,
+        resend_available_in_seconds=settings.OTP_COOLDOWN_SECONDS,
+        dev_otp=None,
+    )
+
+    user = await user_service.get_by_email(email)
+    # Only an active account is sent a code. Unknown / pending / blocked /
+    # deleted all fall through to the same generic reply, having sent nothing.
+    # Pending is excluded on purpose: a reset must never activate an account
+    # whose mobile number was never verified.
+    if not user or user.get("status") != user_service.STATUS_ACTIVE:
+        logger.info("Password reset requested for %s (no code sent)", mask_email(email))
+        return generic
+
+    try:
+        sent = await _issue_otp(
+            user["mobile_number"],
+            is_new_account=False,
+            purpose=PURPOSE_RESET,
+            role=user_service.role_of(user),
+            email=user.get("email"),
+        )
+    except OtpSendFailed:
+        # Surfacing a send failure would reveal the account exists. Swallow it,
+        # log for ops, and let the user retry once the cooldown lapses.
+        logger.error("Password reset OTP send failed for %s", mask_email(email))
+        return generic
+
+    logger.info("Password reset OTP sent for %s", mask(user["mobile_number"]))
+    generic.dev_otp = sent.dev_otp
+    return generic
+
+
+async def confirm_password_reset(email: str, otp: str, new_password: str, ip: str) -> None:
+    """
+    Phase two: verify the reset code and set the new password.
+
+    The reset OTP carries purpose "reset", so it can never be swapped for a
+    session at verify-otp, and this endpoint accepts nothing but a "reset" code
+    (a sign-in code in the user's inbox cannot change their password). On
+    success every existing session is revoked — a reset assumes the old
+    password may be compromised. No session is issued; the user signs in afresh.
+    """
+    await rate_limiter.enforce(*rate_limiter.otp_verify_rules(ip))
+
+    user = await user_service.get_by_email(email)
+    # "Email unknown" and "no reset code in flight" are deliberately the same
+    # error: without the code an attacker cannot tell them apart anyway.
+    if not user:
+        raise OtpNotRequested("No password reset request found. Please start again.")
+
+    record = await otp_repo.find_by_mobile(user["mobile_number"])
+    if not record or record.get("purpose") != PURPOSE_RESET:
+        raise OtpNotRequested("No password reset request found. Please start again.")
+
+    expires_at = record["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > expires_at:
+        raise OtpExpired()
+
+    if record["attempts"] >= settings.OTP_MAX_ATTEMPTS:
+        raise OtpAttemptsExceeded()
+
+    if not verify_otp_hash(otp, record["otp_hash"]):
+        updated = await otp_repo.increment_attempts(record["_id"])
+        attempts_left = max(0, settings.OTP_MAX_ATTEMPTS - updated["attempts"])
+        if attempts_left == 0:
+            await otp_repo.delete(record["_id"])
+            raise OtpAttemptsExceeded()
+        raise OtpIncorrect(attempts_remaining=attempts_left)
+
+    # Re-check at the moment of the write: the account may have been blocked or
+    # deleted while the code was in flight. ensure_usable raises for those.
+    user_service.ensure_usable(user)
+    if user.get("status") != user_service.STATUS_ACTIVE:
+        # Defence in depth — a reset code is only ever sent to active accounts.
+        await otp_repo.delete(record["_id"])
+        raise OtpNotRequested("No password reset request found. Please start again.")
+
+    await user_service.set_password(user["mobile_number"], new_password)
+    await otp_repo.delete(record["_id"])
+    # The password changed, so every existing session must go.
+    await token_service.revoke_all_for_user(user["mobile_number"], reason="password_reset")
+    await rate_limiter.reset_for("reset_cooldown", email.lower())
+    logger.warning("Password reset completed for %s from %s", mask(user["mobile_number"]), ip)
 
 
 # ── Sessions ─────────────────────────────────────────────────────────────────

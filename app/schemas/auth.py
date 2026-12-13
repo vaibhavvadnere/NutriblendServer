@@ -209,3 +209,48 @@ class DeleteAccountResponse(BaseModel):
     #: Only while ENV != production.
     dev_otp: Optional[str] = None
     deleted_at: Optional[datetime] = None
+
+
+class ForgotPasswordRequest(BaseModel):
+    """
+    POST /auth/forgot-password — phase one of a password reset.
+
+    Keyed on **email**, because email + password is how a password user signs
+    in. The endpoint answers the same way whether or not an account exists, so
+    nothing here reveals which addresses are registered.
+    """
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    """POST /auth/reset-password — phase two: the emailed code plus the new password."""
+    email: EmailStr
+    otp: str = Field(min_length=4, max_length=10)
+    new_password: str
+
+    @field_validator("otp")
+    @classmethod
+    def _otp(cls, v: str) -> str:
+        v = v.strip()
+        if not v.isdigit():
+            raise ValueError("OTP must contain digits only")
+        return v
+
+    @field_validator("new_password")
+    @classmethod
+    def _password(cls, v: str) -> str:
+        return validate_password_field(v)
+
+
+class ForgotPasswordResponse(BaseModel):
+    """
+    Deliberately generic. It carries no masked number, email, role or
+    account-exists flag — a reset request for an unknown address returns an
+    identical body, so the endpoint cannot be used to enumerate accounts.
+    """
+    #: Always true. "If an account exists for this email, a code has been sent."
+    sent: bool = True
+    expires_in_minutes: int
+    resend_available_in_seconds: int
+    #: Only while ENV != production, and only when a code was actually issued.
+    dev_otp: Optional[str] = None

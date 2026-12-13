@@ -47,13 +47,25 @@ async def _authenticate(creds: Optional[HTTPAuthorizationCredentials]) -> tuple[
             ErrorCode.INVALID_TOKEN,
             "Your session has expired. Please sign in again.",
         )
-    mobile_number, scope = claims
+    mobile_number, scope, issued_at = claims
 
     user = await user_service.get_by_mobile(mobile_number)
     if not user:
         raise AccountGone()
 
     user_service.ensure_usable(user)
+
+    # Tokens minted before a password reset (or any other event that stamps
+    # tokens_valid_from) are dead immediately, even though the JWT itself has
+    # not expired. Refresh tokens are revoked separately; this closes the
+    # window where a stolen, still-valid access token outlives the reset.
+    cutoff = user.get("tokens_valid_from")
+    if cutoff is not None and (issued_at is None or issued_at < cutoff):
+        raise APIError(
+            status.HTTP_401_UNAUTHORIZED,
+            ErrorCode.INVALID_TOKEN,
+            "Your session has expired. Please sign in again.",
+        )
     return user, scope
 
 

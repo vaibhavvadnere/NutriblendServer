@@ -44,6 +44,9 @@ SCOPE_ADMIN = "admin"
 #: used to perform one of these actions. The purpose is stored with the OTP and
 #: read from storage, never from the request.
 PURPOSE_DELETE = "delete"
+#: Issued by forgot-password. Like "delete", it is NOT a session scope, so it
+#: can never be exchanged at verify-otp for a login; only reset-password accepts it.
+PURPOSE_RESET = "reset"
 SESSION_SCOPES = (SCOPE_APP, SCOPE_ADMIN)
 SCOPES = (SCOPE_APP, SCOPE_ADMIN)
 
@@ -69,8 +72,13 @@ def create_access_token(subject: str, scope: str = SCOPE_APP) -> str:
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_access_claims(token: str) -> tuple[str, str] | None:
-    """(mobile_number, scope) if the token is a valid, unexpired access token, else None."""
+def decode_access_claims(token: str) -> tuple[str, str, Optional[int]] | None:
+    """(mobile_number, scope, issued_at) for a valid, unexpired access token, else None.
+
+    `issued_at` is the token's `iat` as epoch seconds (or None on an old token
+    that predates the claim). The caller compares it against the account's
+    `tokens_valid_from` cutoff so a password reset can invalidate tokens that
+    were minted before it — a stateless JWT is otherwise valid until it expires."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
     except JWTError:
@@ -81,7 +89,7 @@ def decode_access_claims(token: str) -> tuple[str, str] | None:
     scope = payload.get("scope", SCOPE_APP)
     if scope not in SCOPES:
         return None
-    return payload["sub"], scope
+    return payload["sub"], scope, payload.get("iat")
 
 
 def decode_access_token(token: str) -> str | None:

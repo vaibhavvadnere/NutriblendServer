@@ -92,6 +92,26 @@ async def get_by_email(email: str) -> Optional[dict]:
     return await user_repo.find_by_email(email)
 
 
+async def set_password(mobile_number: str, raw_password: str) -> Optional[dict]:
+    """Set (or replace) this account's password, stored as a bcrypt hash.
+
+    Used by the password-reset flow. Works whether or not the account already
+    had a password, so an OTP-only account can set its first one here. The
+    caller is responsible for having proven ownership (a verified reset OTP)
+    and for revoking existing sessions afterwards."""
+    # Stamp a cutoff so every access token minted before now is rejected at the
+    # next request (see deps._authenticate). revoke_all_for_user handles refresh
+    # tokens; this handles the stateless access tokens they cannot touch.
+    now = datetime.now(timezone.utc)
+    return await user_repo.update_by_mobile(
+        mobile_number,
+        {
+            "password_hash": hash_password(raw_password),
+            "tokens_valid_from": int(now.timestamp()),
+        },
+    )
+
+
 async def record_login(mobile_number: str) -> dict:
     """Stamp a successful sign-in that did not go through OTP verification.
 

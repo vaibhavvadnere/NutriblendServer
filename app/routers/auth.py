@@ -25,11 +25,14 @@ from app.schemas.auth import (
     AccessTokenResponse,
     DeleteAccountRequest,
     DeleteAccountResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LogoutAllResponse,
     OTPSentResponse,
     OTPVerify,
     OtpResendRequest,
     RefreshRequest,
+    ResetPasswordRequest,
     SigninRequest,
     SignupRequest,
     TokenResponse,
@@ -185,6 +188,47 @@ async def delete_account(payload: DeleteAccountRequest, request: Request):
         else "Your account has been deleted."
     )
     return ok(result, message)
+
+
+@router.post("/forgot-password", response_model=ApiResponse[ForgotPasswordResponse])
+async def forgot_password(payload: ForgotPasswordRequest, request: Request):
+    """
+    Start a password reset. Send `{ "email": "boss@example.com" }` and, **if an
+    account exists for that email**, a reset code is emailed (and sent to the
+    mobile number). Finish at `/auth/reset-password`.
+
+    The response is intentionally the same whether or not the email is
+    registered — it never confirms an account exists — so it cannot be used to
+    discover which addresses have accounts. A code is only ever sent to a
+    verified (`active`) account.
+
+    - `429 RATE_LIMITED` — too many requests; `Retry-After` says when.
+    """
+    data = await auth_service.start_password_reset(payload.email, client_ip(request))
+    return ok(data, "If an account exists for this email, a reset code has been sent.")
+
+
+@router.post("/reset-password", response_model=ApiResponse[EmptyData])
+async def reset_password(payload: ResetPasswordRequest, request: Request):
+    """
+    Finish a password reset: `{ email, otp, new_password }`.
+
+    The code must be the one issued by `/auth/forgot-password` (a sign-in code
+    cannot be used here, and a reset code cannot be used to sign in). On success
+    the password is changed and **every existing session is logged out** — sign
+    in again with the new password. No session is returned here.
+
+    - `400 OTP_NOT_REQUESTED` — no reset code in flight for this email.
+    - `400 OTP_INCORRECT` — wrong code; `details.attempts_remaining` counts down.
+    - `400 OTP_EXPIRED` / `429 OTP_ATTEMPTS_EXCEEDED` — start again.
+    - `403 ACCOUNT_BLOCKED` / `ACCOUNT_DELETED` — account became unusable.
+    - `422` — the new password fails the length rules.
+    - `429 RATE_LIMITED` — too many verification attempts.
+    """
+    await auth_service.confirm_password_reset(
+        payload.email, payload.otp, payload.new_password, client_ip(request)
+    )
+    return ok(EmptyData(), "Your password has been reset. Please sign in with your new password.")
 
 
 @router.post("/refresh", response_model=ApiResponse[AccessTokenResponse])

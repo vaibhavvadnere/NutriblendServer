@@ -76,6 +76,7 @@ PURPOSE_LABELS = {
     "app": "sign in",
     "admin": "sign in to the admin dashboard",
     "delete": "confirm deleting your account",
+    "reset": "reset your password",
     "signup": "finish creating your account",
 }
 
