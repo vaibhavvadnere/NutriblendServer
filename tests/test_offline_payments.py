@@ -339,3 +339,18 @@ def test_lifetime_access_is_never_expiring(off):
     off.activate(off.lifetime_plan()["id"])
     assert _users(off, plan="expiring") == {}
     assert set(_users(off, plan="active")) == {USER_MOBILE}
+
+
+def test_subscription_status_works_with_in_app_payments_off(off, monkeypatch):
+    """PAYMENTS_ENABLED only switches selling in the app (Razorpay). The app must
+    still see a plan that came from an offline payment."""
+    monkeypatch.setattr(off.settings_, "PAYMENTS_ENABLED", False)
+    r = off.client.get("/api/v1/users/me/subscription", headers=off.user)
+    assert r.status_code == 200 and r.json()["data"]["is_active"] is False
+    off.activate(off.plan()["id"], mode="cash")
+    r = off.client.get("/api/v1/users/me/subscription", headers=off.user)
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["is_active"] is True and r.json()["data"]["days_left"] == 30
+    # Selling in the app stays off.
+    assert off.client.get("/api/v1/payments/plans", headers=off.user).json()["error"]["code"] == "PAYMENTS_DISABLED"
+    assert off.client.get("/api/v1/users/me/subscription").status_code == 401

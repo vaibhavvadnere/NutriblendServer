@@ -107,5 +107,11 @@ async def razorpay_webhook(
 
 @subscription_router.get("/me/subscription", response_model=ApiResponse[SubscriptionOut])
 async def my_subscription(current_user: dict = Depends(get_current_user)):
-    """The signed-in user's plan: `is_active`, `plan_name`, `expires_at`, `days_left`."""
+    """
+    The signed-in user's plan: `is_active`, `plan_name`, `expires_at`, `days_left`, `is_lifetime`.
+
+    Works even while in-app payments are switched off (PAYMENTS_ENABLED=false):
+    a plan can also come from an offline payment or an admin grant.
+    A video is playable when `video.is_free` or `is_active`.
+    """
     return ok(await payment_service.my_subscription(current_user), "Subscription fetched")

@@ -177,5 +177,7 @@ async def verify(user: dict, order_id: str, payment_id: str, signature: str) -> 
 
 
 async def my_subscription(user: dict) -> SubscriptionOut:
-    ensure_enabled()
+    """Always answers, whatever PAYMENTS_ENABLED says: that switch is about
+    selling in the app (Razorpay), while access can also come from an offline
+    payment or an admin grant — the app must always be able to see it."""
     return await subscription_service.get_for_user(user["_id"])
