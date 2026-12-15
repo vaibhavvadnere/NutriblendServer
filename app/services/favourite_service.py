@@ -75,7 +75,9 @@ async def remove(user_id: ObjectId, video_id: str) -> FavouriteStatus:
     return await _status(user_id, video_id, False)
 
 
-async def list_for_user(user_id: ObjectId, page: int, page_size: int, base_url: str) -> VideoPage:
+async def list_for_user(
+    user_id: ObjectId, page: int, page_size: int, base_url: str, paid_access: bool = True,
+) -> VideoPage:
     """The user's favourites the app can show, newest favourite first."""
     page, page_size = max(page, 1), min(max(page_size, 1), video_service.MAX_PAGE_SIZE)
     ordered_ids = await favourite_repo.video_ids_for_user(user_id)
@@ -85,7 +87,7 @@ async def list_for_user(user_id: ObjectId, page: int, page_size: int, base_url: 
     start = (page - 1) * page_size
     items = []
     for doc in shown[start:start + page_size]:
-        out = video_service.to_app_out(doc, base_url)
+        out = video_service.to_app_out(doc, base_url, paid_access)
         out.is_favourite = True
         items.append(out)
     return VideoPage(items=items, total=total, page=page, page_size=page_size,

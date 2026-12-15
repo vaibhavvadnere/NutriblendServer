@@ -58,3 +58,19 @@ async def update_if_version(user_id: ObjectId, version: int, set_fields: dict, h
 
 async def count_active(now) -> int:
     return await subscriptions_collection.count_documents({"expires_at": {"$gt": now}})
+
+
+async def user_ids_with_access(now, until=None) -> list[ObjectId]:
+    """Users whose access is still running (expires_at > now) — and, with
+    `until`, ends no later than that (the "expiring soon" filter)."""
+    query: dict = {"expires_at": {"$gt": now, **({"$lte": until} if until else {})}}
+    return [doc["user_id"] async for doc in subscriptions_collection.find(query, {"user_id": 1})]
+
+
+async def find_for_users(user_ids: list[ObjectId]) -> list[dict]:
+    if not user_ids:
+        return []
+    cursor = subscriptions_collection.find(
+        {"user_id": {"$in": user_ids}}, {"history": 0},   # the audit trail is not needed for a list
+    )
+    return [doc async for doc in cursor]

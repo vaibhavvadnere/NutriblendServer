@@ -93,14 +93,15 @@ async def soft_delete(mobile_number: str, when: datetime) -> Optional[dict]:
                 "status": "deleted",
                 "is_verified": False,
                 "name": "Deleted user",
-                "email": None,
                 "deleted_at": when,
                 "updated_at": when,
             },
             # An account that never expires on the pending TTL, and no longer
             # needs a login timestamp. The password hash goes too — a deleted
-            # account must not keep a usable credential.
-            "$unset": {"pending_expires_at": "", "password_hash": ""},
+            # account must not keep a usable credential. The email is removed
+            # (not set to null): a stored null counts for the unique email
+            # index, so a second deleted account would collide with the first.
+            "$unset": {"pending_expires_at": "", "password_hash": "", "email": ""},
         },
         return_document=ReturnDocument.AFTER,
     )
@@ -170,17 +171,23 @@ async def signups_per_day(since: datetime, tz: str) -> dict[str, int]:
 
 
 async def search(
-    query: Optional[str], status: Optional[str], skip: int, limit: int
+    query: Optional[str], status: Optional[str], skip: int, limit: int,
+    ids_in: Optional[list[ObjectId]] = None, ids_not_in: Optional[list[ObjectId]] = None,
 ) -> tuple[list[dict], int]:
     """
     Newest-first page of users, plus the total number of matches.
 
     `query` matches part of the mobile number when it is all digits, otherwise
-    part of the name or email (case-insensitive).
+    part of the name or email (case-insensitive). `ids_in` / `ids_not_in`
+    narrow the list to (or away from) given users — used by the plan filter.
     """
     filters: dict[str, Any] = dict(_LIVE_USERS)
     if status:
         filters["status"] = status
+    if ids_in is not None:
+        filters["_id"] = {"$in": ids_in}
+    elif ids_not_in is not None:
+        filters["_id"] = {"$nin": ids_not_in}
     if query:
         text = query.strip()
         digits = re.sub(r"\D", "", text)

@@ -69,3 +69,8 @@ def fmt_rupees(paise: Optional[int]) -> str:
     if paise is None:
         return "—"
     return f"₹{paise // 100:,}" if paise % 100 == 0 else f"₹{paise / 100:,.2f}"
+
+
+def local_today():
+    """Today's date in DISPLAY_TIMEZONE (the server container runs in UTC)."""
+    return datetime.now(ZoneInfo(settings.DISPLAY_TIMEZONE)).date()

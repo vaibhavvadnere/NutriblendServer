@@ -214,13 +214,20 @@ async def create_or_refresh_pending(
             changes["password_hash"] = hash_password(password)
         else:
             unset.append("password_hash")   # never keep a password from an earlier, unverified attempt
+        if email is None:
+            # No email = no field at all. A stored null counts as a value for the
+            # unique email index, so a second account with null would collide.
+            del changes["email"]
+            unset.append("email")
         return await user_repo.update_by_mobile(mobile_number, changes, unset)
 
     await _assert_email_free(email)
     doc = {
         "mobile_number": mobile_number,
         "name": name,
-        "email": email,
+        # Absent rather than None without an email: the unique email index is
+        # sparse, which skips a missing field but NOT a stored null.
+        **({"email": email} if email else {}),
         # Absent rather than None when no password was given, so the field only
         # exists on accounts that actually have one.
         **({"password_hash": hash_password(password)} if password else {}),
@@ -342,7 +349,7 @@ async def create_admin(
     doc = {
         "mobile_number": mobile_number,
         "name": name,
-        "email": email,
+        **({"email": email} if email else {}),   # absent, not null (unique sparse index)
         "state": None,
         "role": ROLE_ADMIN,
         "status": STATUS_PENDING,

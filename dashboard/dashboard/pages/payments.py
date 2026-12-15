@@ -15,7 +15,7 @@ from dashboard import navigation
 from dashboard.api import payments as payments_api
 from dashboard.api.errors import ApiError
 from dashboard.auth import session
-from dashboard.components.layout import api_errors, page_header
+from dashboard.components.layout import api_errors, page_header, clicked_row
 from dashboard.utils.formatting import fmt_datetime, fmt_rupees, mask_mobile
 
 _STATUS_OPTIONS = {"All": None, "Paid": "paid", "Started (not paid)": "created", "Failed": "failed", "Refunded": "refunded"}
@@ -57,7 +57,8 @@ def _check_box(orders) -> None:
 
 
 def render() -> None:
-    page_header("Payments", "Razorpay orders. Refunds are done in the Razorpay dashboard and appear here on their own.")
+    page_header("Payments", "In-app Razorpay orders. Refunds are done in the Razorpay dashboard and appear here on their own. "
+                            "Cash / UPI / bank payments are on the Offline payments page.")
     flash = st.session_state.pop(_FLASH, None)
     if flash:
         kind, text = flash
@@ -94,12 +95,12 @@ def render() -> None:
     event = st.dataframe(
         df, hide_index=True, width="stretch",
         column_order=["Date", "Mobile", "Plan", "Amount", "Status", "Confirmed by", "Razorpay payment", "Note"],
-        on_select="rerun", selection_mode="single-row", key=f"payments.table.{page}.{status}",
+        on_select="rerun", selection_mode="single-cell", key=f"payments.table.{page}.{status}",
     )
-    st.caption("Select a row to open the buyer's details.")
-    rows = event.selection.rows if event else []
-    if rows:
-        st.switch_page(navigation.pages().user_detail, query_params={"id": df.iloc[rows[0]]["user_id"]})
+    st.caption("Click a payment to open the buyer's details.")
+    row = clicked_row(event)
+    if row is not None:
+        st.switch_page(navigation.pages().user_detail, query_params={"id": df.iloc[row]["user_id"]})
 
     _check_box(result.items)
 

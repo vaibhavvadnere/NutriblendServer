@@ -77,6 +77,10 @@ from app.core.exceptions import (
     PaymentProviderUnavailable,
     SubscriptionRequired,
     FavouritesLimitReached,
+    AccountNotActive,
+    OfflinePaymentNotFound,
+    DuplicatePaymentReference,
+    PaymentAlreadyReversed,
 )
 
 __all__ = ["APIError", "ErrorCode", "error_body", "register_error_handlers", "status_for"]
@@ -129,6 +133,10 @@ _DOMAIN_STATUS: dict[type[DomainError], int] = {
     PaymentPending: status.HTTP_409_CONFLICT,
     PaymentProviderUnavailable: status.HTTP_502_BAD_GATEWAY,
     SubscriptionRequired: status.HTTP_403_FORBIDDEN,
+    AccountNotActive: status.HTTP_409_CONFLICT,
+    OfflinePaymentNotFound: status.HTTP_404_NOT_FOUND,
+    DuplicatePaymentReference: status.HTTP_409_CONFLICT,
+    PaymentAlreadyReversed: status.HTTP_409_CONFLICT,
     FavouritesLimitReached: status.HTTP_409_CONFLICT,
 }
 

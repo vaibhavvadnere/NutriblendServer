@@ -53,6 +53,9 @@ payment_orders_collection = db["payment_orders"]
 subscriptions_collection = db["subscriptions"]
 # Razorpay webhook deliveries already processed (de-duplication + audit trail).
 payment_events_collection = db["payment_events"]
+# Payments taken outside the app (cash / UPI / bank / cheque) and recorded by an
+# admin, each one activating a plan. Never deleted — a mistake is "reversed".
+offline_payments_collection = db["offline_payments"]
 # Videos a user marked as favourite: one document per (user, video).
 favourites_collection = db["favourites"]
 watch_history_collection = db["watch_history"]
@@ -85,9 +88,14 @@ async def init_indexes() -> None:
     await users_collection.create_index("last_login_at")
     await users_collection.create_index("role")
 
+    # A sparse index skips documents *without* the field but still indexes a
+    # stored null, so older documents written with `email: null` would collide
+    # with each other. Remove those nulls (idempotent; a no-op once clean).
+    await users_collection.update_many({"email": None}, {"$unset": {"email": ""}})
+
     if settings.ENFORCE_UNIQUE_EMAIL:
         # Sparse + unique: at most one account per email address, but any number
-        # of accounts may have no email at all.
+        # of accounts may have no email at all (the field is then absent, never null).
         await users_collection.create_index(
             "email", unique=True, sparse=True, name="email_unique_sparse"
         )
@@ -137,6 +145,17 @@ async def init_indexes() -> None:
     await payment_events_collection.create_index([("razorpay_order_id", 1), ("received_at", -1)])
     # Keep the audit trail for a year, then let Mongo clean it up.
     await payment_events_collection.create_index("received_at", expireAfterSeconds=365 * 24 * 3600)
+    # Offline payments: one user's list, the dashboard list/filters, and the
+    # real guard against the same UTR / cheque / receipt being recorded twice
+    # (a double click). Only *recorded* payments count, so a payment reversed
+    # for the wrong user can be recorded again for the right one.
+    await offline_payments_collection.create_index([("user_id", 1), ("created_at", -1)])
+    await offline_payments_collection.create_index([("status", 1), ("created_at", -1)])
+    await offline_payments_collection.create_index("paid_on")
+    await offline_payments_collection.create_index(
+        "reference_key", unique=True, name="offline_reference_unique",
+        partialFilterExpression={"status": "recorded", "reference_key": {"$type": "string"}},
+    )
 
     # Favourites: the unique pair is the real guard against duplicates (two taps at once).
     await favourites_collection.create_index([("user_id", 1), ("video_id", 1)], unique=True)

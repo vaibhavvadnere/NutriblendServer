@@ -36,6 +36,7 @@ logger = logging.getLogger("nutriblend.subscriptions")
 
 SOURCE_PAYMENT = "payment"
 SOURCE_ADMIN = "admin"
+SOURCE_OFFLINE = "offline"   # an offline (cash / UPI / bank) payment recorded by an admin
 
 _MAX_RETRIES = 5
 
@@ -163,24 +164,27 @@ async def extend(
 
 async def take_back_days(
     user_id: ObjectId, days: Optional[int], order_id: str, is_lifetime: bool = False,
+    reason: str = "refund", source: Optional[str] = None,
+    by: Optional[str] = None, note: Optional[str] = None,
 ) -> Optional[SubscriptionOut]:
-    """A refunded purchase: remove its days (expiry never moves into the past).
-    A refunded lifetime purchase has no day count to subtract, so it ends
-    access immediately instead (same as an admin revoke, reason "refund")."""
+    """A refunded purchase (or a reversed offline payment): remove its days
+    (expiry never moves into the past). A lifetime one has no day count to
+    subtract, so it ends access immediately instead (same as an admin revoke).
+    `reason` becomes `ended_reason` when access ends because of it."""
     if await subscription_repo.find_by_user(user_id) is None:
         return None
 
     def compute(current: Optional[dict], now: datetime) -> dict:
         if is_lifetime:
-            return {"expires_at": now, "is_lifetime": False, "ended_reason": "refund"}
+            return {"expires_at": now, "is_lifetime": False, "ended_reason": reason}
         expires = _utc((current or {}).get("expires_at")) or now
         new_expires = max(now, expires - timedelta(days=days or 0))
-        return {"expires_at": new_expires, **({"ended_reason": "refund"} if new_expires <= now else {})}
+        return {"expires_at": new_expires, **({"ended_reason": reason} if new_expires <= now else {})}
 
-    doc = await _write(
-        user_id, compute,
-        {"action": "refund", "days": None if is_lifetime else -days, "is_lifetime": is_lifetime or None, "order_id": order_id},
-    )
+    entry = {"action": "refund", "days": None if is_lifetime else -days, "is_lifetime": is_lifetime or None, "order_id": order_id}
+    # Extra audit fields only when given, so refund history entries stay as they were.
+    entry.update({k: v for k, v in {"source": source, "by": by, "note": note}.items() if v is not None})
+    doc = await _write(user_id, compute, entry)
     logger.warning(
         "Subscription reduced by refund: user=%s days=%s lifetime=%s order=%s", user_id, days, is_lifetime, order_id,
     )

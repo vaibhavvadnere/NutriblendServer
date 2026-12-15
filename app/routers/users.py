@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
 from app.core.exceptions import AccountNotFound
-from app.schemas.admin import AdminUserList
+from app.schemas.admin import AdminUserList, PlanFilter
 from app.schemas.common import ERROR_RESPONSES, ApiResponse, ok
 from app.schemas.user import UserCreate, UserOut, UserUpdate
 from app.schemas.video import UserStats
@@ -29,6 +29,7 @@ router = APIRouter(
 async def list_users(
     q: Optional[str] = Query(default=None, max_length=60, description="Part of a name, email or mobile number"),
     status: Optional[Literal["pending", "active", "blocked"]] = Query(default=None),
+    plan: Optional[PlanFilter] = Query(default=None, description="active · expiring (within 7 days) · none"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=admin_service.MAX_PAGE_SIZE),
 ):
@@ -41,9 +42,12 @@ async def list_users(
 
     - `q` — search part of a name, email or mobile number.
     - `status` — only `pending`, `active` or `blocked` accounts.
+    - `plan` — `active` (has access now), `expiring` (access ends within 7 days),
+      `none` (no access now). Every row carries `plan_status`
+      (`active` · `lifetime` · `expired` · `none`), `plan_name`, `plan_expires_at`, `plan_days_left`.
     - `page`, `page_size` — pagination (max 100 per page).
     """
-    return ok(await admin_service.list_users(q, status, page, page_size), "Users fetched successfully")
+    return ok(await admin_service.list_users(q, status, page, page_size, plan), "Users fetched successfully")
 
 
 @router.get("/me", response_model=ApiResponse[UserOut])

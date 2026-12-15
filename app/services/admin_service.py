@@ -15,17 +15,20 @@ from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.core.exceptions import InvalidStatusChange
-from app.repositories import user_repo
+from app.repositories import subscription_repo, user_repo
 from app.schemas.admin import (
     AdminStats,
     AdminUserDetail,
     AdminUserList,
+    AdminUserListItem,
     DailyCount,
     UsersByStatus,
 )
-from app.services import token_service, user_service, video_service
+from app.services import subscription_service, token_service, user_service, video_service
 
 MAX_PAGE_SIZE = 100
+# "Expiring" filter on the users list: access ends within this many days.
+PLAN_EXPIRING_DAYS = 7
 SIGNUP_CHART_DAYS = 30
 
 
@@ -62,14 +65,44 @@ async def get_stats() -> AdminStats:
     )
 
 
+def _with_plan(doc: dict, sub: Optional[dict], now: datetime) -> AdminUserListItem:
+    item = AdminUserListItem(**user_service.to_user_out(doc).model_dump())
+    if not sub:
+        return item
+    out = subscription_service.to_subscription_out(sub, now)
+    if out.is_active:
+        item.plan_status = "lifetime" if out.is_lifetime else "active"
+    else:
+        item.plan_status = "expired"
+    item.plan_name = out.plan_name
+    item.plan_expires_at = out.expires_at if not out.is_lifetime else None
+    item.plan_days_left = out.days_left
+    return item
+
+
 async def list_users(
-    query: Optional[str], status: Optional[str], page: int, page_size: int
+    query: Optional[str], status: Optional[str], page: int, page_size: int, plan: Optional[str] = None,
 ) -> AdminUserList:
+    """
+    `plan`: "active" = has access now · "expiring" = access ends within
+    PLAN_EXPIRING_DAYS (lifetime never does) · "none" = no access now.
+    """
     page = max(page, 1)
     page_size = min(max(page_size, 1), MAX_PAGE_SIZE)
-    docs, total = await user_repo.search(query, status, (page - 1) * page_size, page_size)
+    now = datetime.now(timezone.utc)
+    ids_in = ids_not_in = None
+    if plan == "active":
+        ids_in = await subscription_repo.user_ids_with_access(now)
+    elif plan == "expiring":
+        ids_in = await subscription_repo.user_ids_with_access(now, now + timedelta(days=PLAN_EXPIRING_DAYS))
+    elif plan == "none":
+        ids_not_in = await subscription_repo.user_ids_with_access(now)
+    docs, total = await user_repo.search(
+        query, status, (page - 1) * page_size, page_size, ids_in=ids_in, ids_not_in=ids_not_in,
+    )
+    subs = {s["user_id"]: s for s in await subscription_repo.find_for_users([d["_id"] for d in docs])}
     return AdminUserList(
-        items=[user_service.to_user_out(doc) for doc in docs],
+        items=[_with_plan(doc, subs.get(doc["_id"]), now) for doc in docs],
         total=total,
         page=page,
         page_size=page_size,
@@ -80,12 +113,14 @@ async def list_users(
 async def get_user_detail(user_id: str) -> AdminUserDetail:
     doc = await user_service.get_by_id(user_id)
     user = user_service.to_user_out(doc)
-    return AdminUserDetail(
+    # UserOut already carries `role`; override it in the dict rather than passing
+    # it again as a keyword (that raised "multiple values for 'role'").
+    return AdminUserDetail(**{
         **user.model_dump(),
-        role=user_service.role_of(doc),
-        active_sessions=await token_service.active_session_count(doc["mobile_number"]),
-        is_admin=user_service.is_admin_account(doc),
-    )
+        "role": user_service.role_of(doc),
+        "active_sessions": await token_service.active_session_count(doc["mobile_number"]),
+        "is_admin": user_service.is_admin_account(doc),
+    })
 
 
 async def set_status(user_id: str, new_status: str, admin: dict) -> AdminUserDetail:

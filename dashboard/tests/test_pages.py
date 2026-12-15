@@ -265,7 +265,7 @@ def fake_http(monkeypatch):
     monkeypatch.setattr(session, "_shared_http", lambda: client)
 
 
-URLS = {"privacy": "privacy", "video_upload": "upload", "overview": "dashboard", "users": "users", "user_detail": "user",
+URLS = {"offline_payments": "offline-payments", "privacy": "privacy", "video_upload": "upload", "overview": "dashboard", "users": "users", "user_detail": "user",
         "videos": "videos", "video_detail": "video"}
 
 

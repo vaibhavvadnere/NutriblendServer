@@ -4,10 +4,10 @@ schemas/payment.py — Request/response models for plans, payments and subscript
 Amounts are always integers in paise (₹999 = 99900), exactly as Razorpay uses them.
 """
 
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 OrderStatus = Literal["created", "paid", "failed", "refunded"]
 
@@ -155,7 +155,7 @@ class SubscriptionHistoryItem(BaseModel):
     action: str                      # "extend" | "refund" | "end"
     days: Optional[int] = None
     is_lifetime: Optional[bool] = None
-    source: Optional[str] = None     # "payment" | "admin"
+    source: Optional[str] = None     # "payment" | "admin" | "offline"
     order_id: Optional[str] = None
     reason: Optional[str] = None
     by: Optional[str] = None         # admin's masked mobile for manual changes
@@ -179,3 +179,93 @@ class ReconcileResult(BaseModel):
     result: granted | already_done | not_paid | pending_capture | mismatch"""
     result: str
     order: PaymentOrderOut
+
+
+# ── Offline payments (admin) ─────────────────────────────────────────────────
+# Money taken outside the app (cash, UPI, bank transfer, cheque). An admin
+# records it and the chosen plan is activated for the user at once.
+
+PaymentMode = Literal["cash", "upi", "bank_transfer", "cheque", "other"]
+OfflinePaymentStatus = Literal["recorded", "reversed"]
+
+# A UTR / cheque / receipt number is what proves these happened, and what stops
+# the same payment being entered twice.
+MODES_NEEDING_REFERENCE = ("upi", "bank_transfer", "cheque")
+
+
+class ActivatePlanRequest(BaseModel):
+    """Admin: record an offline payment and activate `plan_id` for the user.
+    The plan's days are added to any access the user already has (lifetime
+    plans make it lifetime). `amount` defaults to the plan's price."""
+    plan_id: str = Field(min_length=1, max_length=64)
+    mode: PaymentMode
+    # Paise (₹999 = 99900). Optional: the plan price is used when left out. May
+    # differ from the plan (a discount); 0 is allowed for a complimentary plan.
+    amount: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    reference: Optional[str] = Field(default=None, max_length=100,
+                                     description="UTR / cheque / receipt number. Required for upi, bank_transfer, cheque.")
+    paid_on: Optional[date] = Field(default=None, description="Day the money was received. Defaults to today.")
+    note: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("reference", "note")
+    @classmethod
+    def _blank_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+    @field_validator("paid_on")
+    @classmethod
+    def _not_in_the_future(cls, value: Optional[date]) -> Optional[date]:
+        # One day of slack: the admin's local date (IST) can be "tomorrow" in UTC.
+        if value is not None and value > datetime.now(timezone.utc).date() + timedelta(days=1):
+            raise ValueError("paid_on cannot be in the future")
+        return value
+
+    @model_validator(mode="after")
+    def _reference_for_traceable_modes(self) -> "ActivatePlanRequest":
+        if self.mode in MODES_NEEDING_REFERENCE and not self.reference:
+            raise ValueError(f"reference (UTR / cheque / receipt number) is required for {self.mode}")
+        return self
+
+
+class ReverseOfflinePaymentRequest(BaseModel):
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class OfflinePaymentOut(BaseModel):
+    id: str
+    user_id: str
+    mobile_number: Optional[str] = None
+    user_name: Optional[str] = None
+    plan_id: str
+    plan_name: str
+    duration_days: Optional[int] = None
+    is_lifetime: bool = False
+    amount: int
+    currency: str
+    mode: PaymentMode
+    reference: Optional[str] = None
+    paid_on: date
+    note: Optional[str] = None
+    recorded_by: Optional[str] = None
+    status: OfflinePaymentStatus
+    created_at: datetime
+    reversed_at: Optional[datetime] = None
+    reversed_by: Optional[str] = None
+    reverse_note: Optional[str] = None
+
+
+class OfflinePaymentPage(BaseModel):
+    items: list[OfflinePaymentOut]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    # Sum of the *recorded* payments matching the filter (paise). Reversed ones
+    # are listed but never counted as money received.
+    total_amount: int = 0
+
+
+class OfflinePaymentResult(BaseModel):
+    """The payment that was recorded / reversed, and the user's access afterwards."""
+    payment: OfflinePaymentOut
+    access: UserSubscriptionAdminOut

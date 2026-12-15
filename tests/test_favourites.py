@@ -68,8 +68,8 @@ def fav(monkeypatch):
         settings_ = settings
         database = db
 
-        def video(self, title="Video", status="published", document=None):
-            doc = {"_id": ObjectId(), "title": title, "status": status, "sort_order": 0,
+        def video(self, title="Video", status="published", document=None, is_free=False):
+            doc = {"_id": ObjectId(), "title": title, "status": status, "sort_order": 0, "is_free": is_free,
                    "file": {"key": f"videos/{title}.mp4", "size": 1000, "content_type": "video/mp4"},
                    "created_at": now, "updated_at": now, "published_at": now}
             if document:
@@ -212,14 +212,18 @@ def test_is_favourite_on_video_list_and_detail(fav):
     assert fav.client.get(f"/api/v1/videos/{b}", headers=fav.user).json()["data"]["is_favourite"] is False
 
 
-def test_video_lock(fav):
-    """Hearts work while videos are locked; the list (playback links) needs a subscription."""
-    v = fav.video()
-    fav.settings_.PAYMENTS_LOCK_VIDEOS = True
-    assert fav.add(v).status_code == 200
+def test_video_lock(fav, monkeypatch):
+    """Hearts work while videos are locked; the list shows every favourite but a
+    paid one has no playback link without a plan."""
+    paid, free = fav.video("Paid"), fav.video("Free", is_free=True)
+    monkeypatch.setattr(fav.settings_, "PAYMENTS_LOCK_VIDEOS", True)
+    assert fav.add(paid).status_code == 200 and fav.add(free).status_code == 200
     r = fav.mine()
-    assert r.status_code == 403 and r.json()["error"]["code"] == "SUBSCRIPTION_REQUIRED"
-    assert fav.remove(v).status_code == 200
+    assert r.status_code == 200, r.text
+    items = {v["title"]: v for v in r.json()["data"]["items"]}
+    assert items["Paid"]["playback_url"] is None and items["Paid"]["is_favourite"] is True
+    assert items["Free"]["playback_url"]
+    assert fav.remove(paid).status_code == 200
 
 
 # ── Clean-up ─────────────────────────────────────────────────────────────────
@@ -305,12 +309,12 @@ def test_count_needs_a_signed_in_app_user(fav):
 
 
 def test_count_works_without_a_subscription(fav, monkeypatch):
-    """The list is locked behind a subscription; the badge must not be."""
+    """Paid videos are locked without a plan; the badge must not be."""
     v = fav.video()
     fav.add(v)
     monkeypatch.setattr(fav.settings_, "PAYMENTS_LOCK_VIDEOS", True)
 
-    assert fav.mine().status_code == 403, "the list still requires a subscription"
+    assert fav.mine().json()["data"]["items"][0]["playback_url"] is None, "paid video stays locked"
     r = fav.counts()
     assert r.status_code == 200, r.text
     assert r.json()["data"]["favourites"]["count"] == 1

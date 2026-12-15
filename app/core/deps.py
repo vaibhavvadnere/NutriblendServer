@@ -84,18 +84,25 @@ async def get_current_user(
     return user
 
 
-async def require_subscription(user: dict = Depends(get_current_user)) -> dict:
+async def has_paid_access(user: dict) -> bool:
     """
-    App content behind the paywall. Only enforced while PAYMENTS_LOCK_VIDEOS is on
-    (off by default); then the user needs an active subscription — bought, or
-    granted by an admin — else 403 SUBSCRIPTION_REQUIRED. Admin accounts using
-    the app are never locked out.
+    May this user play *paid* videos? (Free videos are open to everyone.)
+
+    True while PAYMENTS_LOCK_VIDEOS is off (the default — nothing is locked),
+    for admin accounts, and for anyone with an active subscription (bought in
+    the app, or a plan activated by an admin after an offline payment). The
+    subscription is only looked up when the lock is on: one indexed read per
+    request, never one per video.
     """
     if not settings.PAYMENTS_LOCK_VIDEOS or user_service.is_admin_account(user):
-        return user
-    if not await subscription_service.has_active(user["_id"]):
+        return True
+    return await subscription_service.has_active(user["_id"])
+
+
+def ensure_can_play(video: dict, paid_access: bool) -> None:
+    """403 SUBSCRIPTION_REQUIRED for a paid video without paid access."""
+    if not paid_access and not video.get("is_free"):
         raise SubscriptionRequired()
-    return user
 
 
 @lru_cache(maxsize=1)

@@ -223,8 +223,14 @@ def to_admin_out(doc: dict, base_url: str) -> AdminVideoOut:
     )
 
 
-def to_app_out(doc: dict, base_url: str) -> VideoOut:
-    return VideoOut(**_common(doc), **_links(doc, base_url), document=document_service.app_info(doc))
+def to_app_out(doc: dict, base_url: str, paid_access: bool = True) -> VideoOut:
+    """A video for the app. Without `paid_access` a *paid* video is still listed
+    (title, cover, `is_free: false`) so the app can show it with a lock, but
+    carries no `playback_url` — the link is the only way to play it."""
+    links = _links(doc, base_url)
+    if not paid_access and not doc.get("is_free"):
+        links.pop("playback_url", None)
+    return VideoOut(**_common(doc), **links, document=document_service.app_info(doc))
 
 
 def _pages(total: int, page_size: int) -> int:
@@ -252,10 +258,7 @@ async def published_doc(video_id: str) -> dict:
 
 
 async def get_published(video_id: str, base_url: str) -> VideoOut:
-    doc = await video_repo.find_by_id(video_id)
-    if not doc or not is_visible_in_app(doc):
-        raise VideoNotFound()
-    return to_app_out(doc, base_url)
+    return to_app_out(await published_doc(video_id), base_url)
 
 
 async def list_admin(
@@ -269,11 +272,13 @@ async def list_admin(
     )
 
 
-async def list_published(category: Optional[str], page: int, page_size: int, base_url: str) -> VideoPage:
+async def list_published(
+    category: Optional[str], page: int, page_size: int, base_url: str, paid_access: bool = True,
+) -> VideoPage:
     page, page_size = max(page, 1), min(max(page_size, 1), MAX_PAGE_SIZE)
     docs, total = await video_repo.search_published(category, (page - 1) * page_size, page_size)
     return VideoPage(
-        items=[to_app_out(d, base_url) for d in docs],
+        items=[to_app_out(d, base_url, paid_access) for d in docs],
         total=total, page=page, page_size=page_size, pages=_pages(total, page_size),
     )
 

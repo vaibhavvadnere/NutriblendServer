@@ -64,6 +64,10 @@ class ErrorCode:
     PAYMENT_PENDING = "PAYMENT_PENDING"
     PAYMENT_PROVIDER_ERROR = "PAYMENT_PROVIDER_ERROR"
     SUBSCRIPTION_REQUIRED = "SUBSCRIPTION_REQUIRED"
+    ACCOUNT_NOT_ACTIVE = "ACCOUNT_NOT_ACTIVE"
+    OFFLINE_PAYMENT_NOT_FOUND = "OFFLINE_PAYMENT_NOT_FOUND"
+    DUPLICATE_PAYMENT_REFERENCE = "DUPLICATE_PAYMENT_REFERENCE"
+    PAYMENT_ALREADY_REVERSED = "PAYMENT_ALREADY_REVERSED"
     FAVOURITES_LIMIT_REACHED = "FAVOURITES_LIMIT_REACHED"
     NOT_FOUND = "NOT_FOUND"
     INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -368,6 +372,32 @@ class PaymentProviderUnavailable(DomainError):
 class SubscriptionRequired(DomainError):
     code = ErrorCode.SUBSCRIPTION_REQUIRED
     message = "Subscribe to watch this content."
+
+
+# ── Offline payments (admin) ─────────────────────────────────────────────────
+
+class AccountNotActive(DomainError):
+    """Plans are only activated for verified, usable accounts — not pending
+    (unverified, auto-deleted soon), blocked or deleted ones."""
+    code = ErrorCode.ACCOUNT_NOT_ACTIVE
+    message = "This account is not active, so a plan cannot be activated for it."
+
+
+class OfflinePaymentNotFound(DomainError):
+    code = ErrorCode.OFFLINE_PAYMENT_NOT_FOUND
+    message = "Offline payment not found."
+
+
+class DuplicatePaymentReference(DomainError):
+    """The same UTR / cheque / receipt number is already recorded (a double
+    click, or the same payment entered twice)."""
+    code = ErrorCode.DUPLICATE_PAYMENT_REFERENCE
+    message = "A payment with this reference number is already recorded."
+
+
+class PaymentAlreadyReversed(DomainError):
+    code = ErrorCode.PAYMENT_ALREADY_REVERSED
+    message = "This payment has already been reversed."
 
 
 # ── Favourites ───────────────────────────────────────────────────────────────

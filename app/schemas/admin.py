@@ -2,7 +2,7 @@
 schemas/admin.py — Request/response models for the admin (dashboard) endpoints.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -66,8 +66,22 @@ class AdminStats(BaseModel):
     videos: dict[str, int] = {}
 
 
+PlanStatus = Literal["active", "lifetime", "expired", "none"]
+#: Users-list filter: has access now / access ends within PLAN_EXPIRING_DAYS /
+#: no access now (never had one, or it ended).
+PlanFilter = Literal["active", "expiring", "none"]
+
+
+class AdminUserListItem(UserOut):
+    """A row of the admin users list: the profile plus the user's plan at a glance."""
+    plan_status: PlanStatus = "none"
+    plan_name: Optional[str] = None
+    plan_expires_at: Optional[datetime] = None   # None for lifetime and for "none"
+    plan_days_left: int = 0
+
+
 class AdminUserList(BaseModel):
-    items: list[UserOut]
+    items: list[AdminUserListItem]
     total: int
     page: int
     page_size: int

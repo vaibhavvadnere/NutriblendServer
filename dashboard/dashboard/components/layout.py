@@ -78,3 +78,21 @@ def api_errors(action: str = "load this page") -> Iterator[None]:
         logger.warning("Failed to %s: %r", action, exc)
         st.error(f"Could not {action}: {exc.message}", icon=":material/error:")
         st.stop()
+
+
+def clicked_row(event) -> "int | None":
+    """
+    The row the admin clicked in an `st.dataframe(..., on_select="rerun",
+    selection_mode="single-cell")` table, or None.
+
+    Tables use single-cell selection so that a click anywhere on a row opens it
+    (single-row mode only reacts to a checkbox column it adds on the left).
+    """
+    if not event:
+        return None
+    selection = event.selection
+    cells = getattr(selection, "cells", None) or []
+    if cells:
+        return int(cells[0][0])
+    rows = getattr(selection, "rows", None) or []
+    return int(rows[0]) if rows else None

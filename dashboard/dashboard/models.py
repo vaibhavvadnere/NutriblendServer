@@ -31,6 +31,11 @@ class User(_Model):
     created_at: datetime
     verified_at: Optional[datetime] = None
     last_login_at: Optional[datetime] = None
+    # Users list only (older servers don't send them): the plan at a glance.
+    plan_status: Literal["active", "lifetime", "expired", "none"] = "none"
+    plan_name: Optional[str] = None
+    plan_expires_at: Optional[datetime] = None
+    plan_days_left: int = 0
 
 
 class OtpSent(_Model):
@@ -304,3 +309,45 @@ class UserSubscription(_Model):
     source: Optional[str] = None
     ended_reason: Optional[str] = None
     history: list[SubscriptionHistoryItem] = []
+
+
+# ── Offline payments (/api/v1/admin/offline-payments) ────────────────────────
+
+PaymentMode = Literal["cash", "upi", "bank_transfer", "cheque", "other"]
+
+
+class OfflinePayment(_Model):
+    id: str
+    user_id: str
+    mobile_number: Optional[str] = None
+    user_name: Optional[str] = None
+    plan_id: str
+    plan_name: str
+    duration_days: Optional[int] = None
+    is_lifetime: bool = False
+    amount: int  # paise
+    currency: str = "INR"
+    mode: PaymentMode
+    reference: Optional[str] = None
+    paid_on: date
+    note: Optional[str] = None
+    recorded_by: Optional[str] = None
+    status: Literal["recorded", "reversed"]
+    created_at: datetime
+    reversed_at: Optional[datetime] = None
+    reversed_by: Optional[str] = None
+    reverse_note: Optional[str] = None
+
+
+class OfflinePaymentPage(_Model):
+    items: list[OfflinePayment]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    total_amount: int = 0  # paise, recorded payments only
+
+
+class OfflinePaymentResult(_Model):
+    payment: OfflinePayment
+    access: UserSubscription

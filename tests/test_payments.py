@@ -492,18 +492,82 @@ def test_deleting_the_account_ends_access_but_keeps_payments(pay):
     assert sub["ended_reason"] == "account_deleted" and order["status"] == "paid"
 
 
-def test_video_lock(pay):
-    plan = pay.plan()
-    assert pay.client.get("/api/v1/videos", headers=pay.user).status_code == 200  # lock off: open
-    pay.settings_.PAYMENTS_LOCK_VIDEOS = True
-    r = pay.client.get("/api/v1/videos", headers=pay.user)
+def _video(pay, title, is_free=False, document=None):
+    now = datetime.now(timezone.utc)
+    doc = {"_id": ObjectId(), "title": title, "status": "published", "sort_order": 0, "is_free": is_free,
+           "category": "Crops", "file": {"key": f"videos/{title}.mp4", "size": 1000, "content_type": "video/mp4"},
+           "thumbnail": {"key": f"thumbs/{title}.jpg"},
+           "created_at": now, "updated_at": now, "published_at": now}
+    if document:
+        doc["document"] = document
+    asyncio.run(pay.database["videos"].insert_one(doc))
+    return str(doc["_id"])
+
+
+def _listed(pay, headers=None):
+    r = pay.client.get("/api/v1/videos", headers=headers or pay.user)
+    assert r.status_code == 200, r.text
+    return {v["title"]: v for v in r.json()["data"]["items"]}
+
+
+def test_video_lock_off_everything_is_open(pay):
+    paid = _video(pay, "Paid")
+    items = _listed(pay)
+    assert items["Paid"]["playback_url"] and items["Paid"]["is_free"] is False
+    assert pay.client.get(f"/api/v1/videos/{paid}", headers=pay.user).status_code == 200
+
+
+def test_video_lock_lists_everything_but_plays_only_what_the_user_may(pay, monkeypatch):
+    doc = {"name": "notes.pdf", "file_type": "pdf", "size": 10, "page_count": 0, "status": "ready", "id": "d1"}
+    paid, free = _video(pay, "Paid", document=doc), _video(pay, "Free", is_free=True, document=doc)
+    monkeypatch.setattr(pay.settings_, "PAYMENTS_LOCK_VIDEOS", True)
+
+    # No plan: both listed (with covers), only the free one playable.
+    items = _listed(pay)
+    assert set(items) == {"Paid", "Free"}
+    assert items["Paid"]["playback_url"] is None and items["Paid"]["thumbnail_url"]
+    assert items["Free"]["playback_url"] and items["Free"]["is_free"] is True
+    r = pay.client.get(f"/api/v1/videos/{paid}", headers=pay.user)
     assert r.status_code == 403 and r.json()["error"]["code"] == "SUBSCRIPTION_REQUIRED"
-    assert pay.client.get(f"/api/v1/videos/{ObjectId()}", headers=pay.user).json()["error"]["code"] == "SUBSCRIPTION_REQUIRED"
-    assert pay.client.get(f"/api/v1/videos/{ObjectId()}/document", headers=pay.user).json()["error"]["code"] == "SUBSCRIPTION_REQUIRED"
+    r = pay.client.get(f"/api/v1/videos/{paid}/document", headers=pay.user)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "SUBSCRIPTION_REQUIRED"
+    assert pay.client.get(f"/api/v1/videos/{free}", headers=pay.user).json()["data"]["playback_url"]
+    assert pay.client.get(f"/api/v1/videos/{free}/document", headers=pay.user).json()["error"]["code"] != "SUBSCRIPTION_REQUIRED"
+    assert pay.client.get(f"/api/v1/videos/{ObjectId()}", headers=pay.user).status_code == 404  # unknown is still 404
     assert pay.client.get("/api/v1/videos/categories", headers=pay.user).status_code == 200
-    o = pay.order(plan["id"])
+
+    # A plan bought in the app opens everything.
+    o = pay.order(pay.plan()["id"])
     pay.verify(o["order_id"], *pay.provider.pay(o["order_id"]))
-    assert pay.client.get("/api/v1/videos", headers=pay.user).status_code == 200
+    assert all(v["playback_url"] for v in _listed(pay).values())
+    assert pay.client.get(f"/api/v1/videos/{paid}", headers=pay.user).json()["data"]["playback_url"]
+
+    # Another user without a plan is still locked.
+    assert _listed(pay, pay.other)["Paid"]["playback_url"] is None
+
+
+def test_video_lock_expired_or_revoked_plan_locks_again(pay, monkeypatch):
+    paid = _video(pay, "Paid")
+    monkeypatch.setattr(pay.settings_, "PAYMENTS_LOCK_VIDEOS", True)
+    uid = str(asyncio.run(pay.database["users"].find_one({"mobile_number": USER_MOBILE}))["_id"])
+    pay.client.post(f"/api/v1/admin/users/{uid}/subscription/grant", headers=pay.admin, json={"days": 5})
+    assert pay.client.get(f"/api/v1/videos/{paid}", headers=pay.user).status_code == 200
+    asyncio.run(pay.database["subscriptions"].update_one(
+        {}, {"$set": {"expires_at": datetime.now(timezone.utc) - timedelta(minutes=1)}}))
+    assert pay.client.get(f"/api/v1/videos/{paid}", headers=pay.user).status_code == 403
+    pay.client.post(f"/api/v1/admin/users/{uid}/subscription/grant", headers=pay.admin, json={"days": 5})
+    pay.client.post(f"/api/v1/admin/users/{uid}/subscription/revoke", headers=pay.admin, json={})
+    assert _listed(pay)["Paid"]["playback_url"] is None
+
+
+def test_video_lock_admin_accounts_are_never_locked(pay, monkeypatch):
+    from app.core.security import create_access_token
+
+    paid = _video(pay, "Paid")
+    monkeypatch.setattr(pay.settings_, "PAYMENTS_LOCK_VIDEOS", True)
+    admin_app = {"Authorization": "Bearer " + create_access_token(ADMIN_MOBILE)}  # app session of an admin account
+    assert pay.client.get(f"/api/v1/videos/{paid}", headers=admin_app).status_code == 200
+    assert _listed(pay, admin_app)["Paid"]["playback_url"]
 
 
 # ── Reconcile safety net ─────────────────────────────────────────────────────

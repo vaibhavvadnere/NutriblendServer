@@ -27,12 +27,15 @@ def list_users(
     status: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
+    plan: Optional[str] = None,
 ) -> UserPage:
     params = {"page": page, "page_size": page_size}
     if query:
         params["q"] = query
     if status:
         params["status"] = status
+    if plan:
+        params["plan"] = plan  # active · expiring · none
     return UserPage.model_validate(client.get(settings.api_path("/users"), params=params))
 
 
