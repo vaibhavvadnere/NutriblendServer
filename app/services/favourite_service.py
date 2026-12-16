@@ -112,6 +112,13 @@ async def stats_for_user(user_id: ObjectId) -> FavouritesStats:
     )
 
 
+async def video_ids_for(user_id: ObjectId) -> list[ObjectId]:
+    """Every video id this user has favourited — used to order the app's video
+    list (favourites float up, below free videos). Bounded by
+    FAVOURITES_MAX_PER_USER, so the list is safe to pass into a query."""
+    return await favourite_repo.video_ids_for_user(user_id)
+
+
 async def mark(user_id: ObjectId, videos: list[VideoOut]) -> None:
     """Set `is_favourite` on videos about to be returned to this user (one query for the whole page)."""
     ids = [ObjectId(v.id) for v in videos]

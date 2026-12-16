@@ -208,25 +208,43 @@ async def publish_if_waiting(video_id: ObjectId) -> Optional[dict]:
     )
 
 
-async def search_published(category: Optional[str], skip: int, limit: int) -> tuple[list[dict], int]:
-    """App order: **free videos first**, then within each group the existing
-    order — sort_order (low first), then most recently published.
+async def search_published(
+    category: Optional[str],
+    skip: int,
+    limit: int,
+    favourite_ids: Optional[list[ObjectId]] = None,
+) -> tuple[list[dict], int]:
+    """App order: **free videos first, then this user's favourites, then the
+    rest** — and within each of those three groups the existing order
+    (sort_order low first, then most recently published).
+
+    A video that is both free and a favourite stays in the free group: free is
+    the higher priority (user decision 2026-12-16).
 
     `is_free` may be absent on videos uploaded before the field existed; those
-    count as paid, exactly like `is_free: false`, so a computed 0/1 rank is used
-    rather than sorting on the raw field (a missing field would otherwise sort
-    into its own group). The ranking is the only change; paid videos keep their
-    current ordering, and pagination still spans the whole sorted set."""
+    count as paid, exactly like `is_free: false`, so a computed rank is used
+    rather than sorting on the raw field. `favourite_ids` are this user's
+    favourites (bounded by FAVOURITES_MAX_PER_USER); an empty/None list simply
+    means nothing lands in the favourites group, so the order collapses to
+    free-first then the rest. The ranking is the only change; each group keeps
+    its current ordering, and pagination still spans the whole sorted set."""
     filters: dict[str, Any] = visible_filter()
     if category:
         filters["category"] = category
+    favourites = favourite_ids or []
+    rank = {
+        "$cond": [
+            {"$eq": ["$is_free", True]}, 0,          # free  -> 0 (top priority)
+            {"$cond": [{"$in": ["$_id", favourites]}, 1, 2]},  # favourite -> 1, else 2
+        ]
+    }
     pipeline = [
         {"$match": filters},
-        {"$addFields": {"_free_rank": {"$cond": [{"$eq": ["$is_free", True]}, 0, 1]}}},
-        {"$sort": {"_free_rank": 1, "sort_order": 1, "published_at": -1, "_id": -1}},
+        {"$addFields": {"_rank": rank}},
+        {"$sort": {"_rank": 1, "sort_order": 1, "published_at": -1, "_id": -1}},
         {"$skip": skip},
         {"$limit": limit},
-        {"$project": {"_free_rank": 0}},
+        {"$project": {"_rank": 0}},
     ]
 
     async def _page() -> list[dict]:

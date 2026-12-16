@@ -132,3 +132,72 @@ async def test_free_first_order_is_stable_across_pages(storage, mongo):
     assert [d["title"] for d in page1] == ["freeB", "freeA"]
     assert [d["title"] for d in page2] == ["paidC", "paidE"]
     assert [d["title"] for d in page3] == ["paidD_missing"]
+
+
+# ── Favourites float up, below free videos (free > favourite > rest) ─────────
+
+async def test_order_is_free_then_favourites_then_rest(storage, mongo):
+    from app.repositories import video_repo
+
+    free_fav = ObjectId(); fav_paid1 = ObjectId(); fav_paid2 = ObjectId()
+    from datetime import datetime, timezone
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    async def pub(_id, title, sort_order, is_free=None):
+        doc = {"_id": _id, "title": title, "status": "published",
+               "sort_order": sort_order, "published_at": now}
+        if is_free is not None:
+            doc["is_free"] = is_free
+        await mongo["videos"].insert_one(doc)
+
+    await pub(ObjectId(), "freeX", 9, is_free=True)
+    await pub(free_fav, "freeFav", 8, is_free=True)     # free AND favourite -> stays free
+    await pub(fav_paid1, "favPaid1", 5, is_free=False)  # favourite, paid
+    await pub(fav_paid2, "favPaid2", 2)                 # favourite, paid (no is_free field)
+    await pub(ObjectId(), "plainPaid", 1, is_free=False)
+
+    favourites = [free_fav, fav_paid1, fav_paid2]
+    docs, total = await video_repo.search_published(None, 0, 50, favourites)
+    order = [d["title"] for d in docs]
+    assert total == 5
+    # free group (by sort_order), then favourite-paid group, then the rest.
+    assert order == ["freeFav", "freeX", "favPaid2", "favPaid1", "plainPaid"]
+
+
+async def test_no_favourites_collapses_to_free_first_then_rest(storage, mongo):
+    from app.repositories import video_repo
+    from datetime import datetime, timezone
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    await mongo["videos"].insert_many([
+        {"_id": ObjectId(), "title": "free", "status": "published", "sort_order": 3,
+         "is_free": True, "published_at": now},
+        {"_id": ObjectId(), "title": "paidA", "status": "published", "sort_order": 1,
+         "is_free": False, "published_at": now},
+        {"_id": ObjectId(), "title": "paidB", "status": "published", "sort_order": 2,
+         "is_free": False, "published_at": now},
+    ])
+    docs, _ = await video_repo.search_published(None, 0, 50, favourite_ids=None)
+    assert [d["title"] for d in docs] == ["free", "paidA", "paidB"]
+
+
+async def test_list_published_sets_is_favourite_from_the_same_set(storage, mongo):
+    from app.services import video_service
+    from datetime import datetime, timezone
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    fav = ObjectId()
+    async def pub(_id, title, sort_order, is_free):
+        await mongo["videos"].insert_one({
+            "_id": _id, "title": title, "status": "published", "sort_order": sort_order,
+            "is_free": is_free, "published_at": now,
+            "file": {"key": f"videos/{title}.mp4", "size": 10, "content_type": "video/mp4"},
+        })
+    await pub(ObjectId(), "freeV", 2, True)
+    await pub(fav, "favPaid", 1, False)
+    await pub(ObjectId(), "plain", 3, False)
+
+    page = await video_service.list_published(None, 1, 50, "http://t", True, favourite_ids=[fav])
+    titles = [i.title for i in page.items]
+    assert titles == ["freeV", "favPaid", "plain"]          # free, then favourite, then rest
+    by_title = {i.title: i.is_favourite for i in page.items}
+    assert by_title == {"freeV": False, "favPaid": True, "plain": False}

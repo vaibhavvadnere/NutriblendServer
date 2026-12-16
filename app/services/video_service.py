@@ -274,11 +274,22 @@ async def list_admin(
 
 async def list_published(
     category: Optional[str], page: int, page_size: int, base_url: str, paid_access: bool = True,
+    favourite_ids: Optional[list[ObjectId]] = None,
 ) -> VideoPage:
     page, page_size = max(page, 1), min(max(page_size, 1), MAX_PAGE_SIZE)
-    docs, total = await video_repo.search_published(category, (page - 1) * page_size, page_size)
+    docs, total = await video_repo.search_published(
+        category, (page - 1) * page_size, page_size, favourite_ids
+    )
+    # The caller passes the user's favourite ids so the list can be ordered by
+    # them; reuse the same set to flag is_favourite, instead of a second query.
+    favourites = set(favourite_ids or [])
+    items = []
+    for d in docs:
+        out = to_app_out(d, base_url, paid_access)
+        out.is_favourite = d["_id"] in favourites
+        items.append(out)
     return VideoPage(
-        items=[to_app_out(d, base_url, paid_access) for d in docs],
+        items=items,
         total=total, page=page, page_size=page_size, pages=_pages(total, page_size),
     )
 
