@@ -42,7 +42,7 @@ async def list_videos(
     user: dict = Depends(get_current_user),
 ):
     """
-    Published videos in display order (`sort_order`, then newest). `is_favourite` is set per user.
+    Published videos in display order: **free videos first**, then `sort_order` (low first) and newest. `is_favourite` is set per user.
     Every video is listed; a paid one (`is_free: false`) has no `playback_url` for a user without a plan.
     """
     result = await video_service.list_published(

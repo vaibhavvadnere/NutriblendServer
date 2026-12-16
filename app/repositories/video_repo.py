@@ -13,6 +13,7 @@ Document shape:
     }
 """
 
+import asyncio
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -208,18 +209,33 @@ async def publish_if_waiting(video_id: ObjectId) -> Optional[dict]:
 
 
 async def search_published(category: Optional[str], skip: int, limit: int) -> tuple[list[dict], int]:
-    """App order: sort_order (low first), then most recently published."""
+    """App order: **free videos first**, then within each group the existing
+    order — sort_order (low first), then most recently published.
+
+    `is_free` may be absent on videos uploaded before the field existed; those
+    count as paid, exactly like `is_free: false`, so a computed 0/1 rank is used
+    rather than sorting on the raw field (a missing field would otherwise sort
+    into its own group). The ranking is the only change; paid videos keep their
+    current ordering, and pagination still spans the whole sorted set."""
     filters: dict[str, Any] = visible_filter()
     if category:
         filters["category"] = category
-    total = await videos_collection.count_documents(filters)
-    cursor = (
-        videos_collection.find(filters)
-        .sort([("sort_order", 1), ("published_at", -1), ("_id", -1)])
-        .skip(skip)
-        .limit(limit)
-    )
-    return [doc async for doc in cursor], total
+    pipeline = [
+        {"$match": filters},
+        {"$addFields": {"_free_rank": {"$cond": [{"$eq": ["$is_free", True]}, 0, 1]}}},
+        {"$sort": {"_free_rank": 1, "sort_order": 1, "published_at": -1, "_id": -1}},
+        {"$skip": skip},
+        {"$limit": limit},
+        {"$project": {"_free_rank": 0}},
+    ]
+
+    async def _page() -> list[dict]:
+        return [doc async for doc in videos_collection.aggregate(pipeline)]
+
+    # The page and the total are independent, so fire them together: on a shared
+    # Atlas tier each round-trip dominates, and this saves one of them.
+    docs, total = await asyncio.gather(_page(), videos_collection.count_documents(filters))
+    return docs, total
 
 
 async def find_visible_by_ids(video_ids: list[ObjectId]) -> list[dict]:

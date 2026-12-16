@@ -85,3 +85,50 @@ async def test_replacing_a_videos_file_keeps_its_is_free_value(storage, mongo):
         await video_service.write_chunk(staging_doc, i // size, new_data[i:i + size], None)
     swapped = await video_service.complete_upload(staging.id, "http://t")
     assert swapped.is_free is True
+
+
+# ── Free-first ordering in the app list (search_published) ───────────────────
+
+async def _publish(mongo, title, sort_order, is_free=None):
+    from datetime import datetime, timezone
+    doc = {
+        "_id": ObjectId(), "title": title, "status": "published",
+        "sort_order": sort_order,
+        "published_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+    }
+    if is_free is not None:
+        doc["is_free"] = is_free
+    await mongo["videos"].insert_one(doc)
+    return title
+
+
+async def test_free_videos_come_first_then_current_order(storage, mongo):
+    from app.repositories import video_repo
+    await _publish(mongo, "freeB", 1, is_free=True)
+    await _publish(mongo, "freeA", 2, is_free=True)
+    await _publish(mongo, "paidC", 1, is_free=False)
+    await _publish(mongo, "paidE", 2, is_free=False)
+    await _publish(mongo, "paidD_missing", 3)            # no is_free field = paid
+
+    docs, total = await video_repo.search_published(None, skip=0, limit=50)
+    order = [d["title"] for d in docs]
+    assert total == 5
+    # Free group first (by sort_order), then the paid group (by sort_order),
+    # with a video that has no is_free field sitting in the paid group.
+    assert order == ["freeB", "freeA", "paidC", "paidE", "paidD_missing"]
+
+
+async def test_free_first_order_is_stable_across_pages(storage, mongo):
+    from app.repositories import video_repo
+    await _publish(mongo, "freeB", 1, is_free=True)
+    await _publish(mongo, "freeA", 2, is_free=True)
+    await _publish(mongo, "paidC", 1, is_free=False)
+    await _publish(mongo, "paidE", 2, is_free=False)
+    await _publish(mongo, "paidD_missing", 3)
+
+    page1, _ = await video_repo.search_published(None, skip=0, limit=2)
+    page2, _ = await video_repo.search_published(None, skip=2, limit=2)
+    page3, _ = await video_repo.search_published(None, skip=4, limit=2)
+    assert [d["title"] for d in page1] == ["freeB", "freeA"]
+    assert [d["title"] for d in page2] == ["paidC", "paidE"]
+    assert [d["title"] for d in page3] == ["paidD_missing"]
